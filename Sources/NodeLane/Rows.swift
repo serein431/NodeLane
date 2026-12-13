@@ -1,5 +1,17 @@
 import SwiftUI
 import LaneCore
+import LaneDiscovery
+
+extension LineReference {
+    var sourceLabel: String { "\(client) · \(profile) · \(kind.uppercased())" }
+}
+
+extension LaneNode {
+    var sourceLabel: String {
+        guard let line else { return "\(kind.title) · \(endpoint)" }
+        return name == line.name ? line.sourceLabel : "\(line.name) · \(line.sourceLabel)"
+    }
+}
 
 struct AppRow: View {
     @ObservedObject var model: Dashboard
@@ -41,7 +53,7 @@ struct AppRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(width: 226)
-            .accessibilityLabel("\(rule.name) 的节点").help(assigned.map { "\($0.name) · \($0.endpoint)" } ?? "跟随系统")
+            .accessibilityLabel("\(rule.name) 的节点").help(assigned.map { "\($0.name) · \($0.sourceLabel)" } ?? "跟随系统")
             Menu { options } label: { Image(systemName: "ellipsis.circle") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 22).help("更多操作")
         }
@@ -67,14 +79,16 @@ struct NodeRow: View {
     @State private var failed = false
     @State private var task: Task<Void, Never>?
     private var count: Int { model.plan.rules.filter { $0.nodeID == node.id }.count }
+    private var checkTitle: String { node.line == nil ? "检查 TCP 端口" : "检查线路配置" }
 
     var body: some View {
         HStack(spacing: 13) {
-            Image(systemName: "server.rack").font(.title2).foregroundStyle(accent.color).frame(width: 36)
+            Image(systemName: node.line == nil ? "server.rack" : "network")
+                .font(.title2).foregroundStyle(accent.color).frame(width: 36)
             VStack(alignment: .leading, spacing: 4) {
                 Text(node.name).fontWeight(.medium).lineLimit(1).help(node.name)
-                Text("\(node.kind.title) · \(node.endpoint)").monospacedDigit().font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                Text(node.sourceLabel).monospacedDigit().font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(node.sourceLabel)
             }
             Spacer()
             if let result {
@@ -84,8 +98,11 @@ struct NodeRow: View {
             }
             Button { check() } label: {
                 if testing { ProgressView().controlSize(.small) }
-                else { Label("检查端口", systemImage: "waveform.path.ecg").labelStyle(.iconOnly) }
-            }.frame(width: 28).disabled(testing).help("检查 TCP 端口")
+                else {
+                    Label(checkTitle, systemImage: node.line == nil ? "waveform.path.ecg" : "doc.text.magnifyingglass")
+                        .labelStyle(.iconOnly)
+                }
+            }.frame(width: 28).disabled(testing).help(checkTitle)
             Button { model.edit = NodeEdit(original: node) } label: { Label("编辑", systemImage: "pencil").labelStyle(.iconOnly) }.help("编辑节点")
             Menu { Button("删除节点…", role: .destructive, action: remove) } label: { Image(systemName: "ellipsis.circle") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 22).help("更多操作")
@@ -95,17 +112,25 @@ struct NodeRow: View {
     }
 
     private func check() {
+        result = nil
         testing = true
         task = Task {
             defer { if !Task.isCancelled { testing = false } }
             do {
-                let ms = try await PortCheck.measure(node)
+                let message: String
+                if let line = node.line {
+                    try await EndpointDiscovery.validate(line)
+                    message = "配置有效"
+                } else {
+                    let ms = try await PortCheck.measure(node)
+                    message = ms == 0 ? "端口可达 · <1 ms" : "端口可达 · \(ms) ms"
+                }
                 guard !Task.isCancelled else { return }
-                result = ms == 0 ? "端口可达 · <1 ms" : "端口可达 · \(ms) ms"
+                result = message
                 failed = false
             } catch {
                 guard !Task.isCancelled else { return }
-                result = "端口不可达"
+                result = node.line == nil ? "端口不可达" : "配置检查失败"
                 failed = true
             }
         }

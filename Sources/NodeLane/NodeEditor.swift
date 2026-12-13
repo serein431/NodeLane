@@ -9,12 +9,15 @@ struct NodeEdit: Identifiable {
 }
 
 struct NodeEditor: View {
+    private enum Source { case current, discovered, manual }
+
     let edit: NodeEdit
     let existing: [LaneNode]
     let save: (LaneNode) throws -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var automatic: Bool
+    @State private var source: Source
     @State private var selection: EndpointSelection?
+    @State private var viaChoice: (lineID: LineReference.ID, value: String)?
     @State private var name: String
     @State private var suggestedName = ""
     @State private var address: String
@@ -26,25 +29,54 @@ struct NodeEditor: View {
         self.edit = edit
         self.existing = existing
         self.save = save
-        _automatic = State(initialValue: edit.original == nil)
+        let original = edit.original
+        let mode: Source = original?.line != nil ? .current : (original == nil ? .discovered : .manual)
+        _source = State(initialValue: mode)
         _name = State(initialValue: edit.original?.name ?? "")
-        _address = State(initialValue: edit.original?.endpoint ?? "")
-        _kind = State(initialValue: edit.original?.kind ?? .socks5)
+        _address = State(initialValue: mode == .manual ? original?.endpoint ?? "" : "")
+        _kind = State(initialValue: mode == .manual ? original?.kind ?? .socks5 : .socks5)
+    }
+
+    private var line: LineReference? {
+        switch source {
+        case .current: return edit.original?.line
+        case .discovered: return selection?.line
+        case .manual: return nil
+        }
+    }
+
+    // Keep the discovery row's ID stable while the chosen route changes.
+    private var chosenLine: LineReference? {
+        guard source == .discovered, let reference = line else { return line }
+        guard reference.unavailableReason == nil else { return nil }
+        guard !reference.viaOptions.isEmpty else { return reference }
+        let via = viaChoice?.lineID == reference.id ? viaChoice?.value : reference.via
+        guard let via, reference.viaOptions.contains(via) else { return nil }
+        return reference.choosingVia(via)
     }
 
     private var savedNode: LaneNode? {
-        guard edit.original == nil, !existing.isEmpty else { return nil }
-        if automatic {
-            guard let selection else { return nil }
-            return existing.first { $0.kind == selection.kind && selection.endpoint.matches($0) }
+        guard source != .current, !existing.isEmpty else { return nil }
+        let candidate: LaneNode
+        if line != nil {
+            guard let line = chosenLine else { return nil }
+            candidate = LaneNode(id: edit.id, name: line.name, line: line)
+        } else {
+            guard source == .manual || selection != nil,
+                  let input = try? LaneNode.parse(address, defaultKind: kind, name: kind.title, id: edit.id) else { return nil }
+            candidate = input
         }
-        guard let input = try? LaneNode.parse(address, defaultKind: kind, name: kind.title, id: edit.id) else { return nil }
-        return existing.first { $0.hasSameEndpoint(as: input) }
+        return existing.first { $0.id != edit.original?.id && $0.hasSameEndpoint(as: candidate) }
     }
 
     private var canSave: Bool {
+        if line != nil && chosenLine == nil { return false }
         if savedNode != nil { return edit.assignTo != nil }
-        return automatic ? selection != nil : !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        switch source {
+        case .current: return line != nil
+        case .discovered: return selection != nil
+        case .manual: return !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
     }
 
     private var submitTitle: String {
@@ -57,16 +89,26 @@ struct NodeEditor: View {
             HStack {
                 Text(edit.original == nil ? "添加节点" : "编辑节点").font(.title2.bold())
                 Spacer()
-                Picker("添加方式", selection: $automatic) {
-                    Text("自动发现").tag(true)
-                    Text("手动填写").tag(false)
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 200)
+                Picker("节点来源", selection: $source) {
+                    if edit.original?.line != nil { Text("当前线路").tag(Source.current) }
+                    Text("自动发现").tag(Source.discovered)
+                    Text("手动填写").tag(Source.manual)
+                }.pickerStyle(.segmented).labelsHidden().frame(width: edit.original?.line == nil ? 200 : 286)
             }
-            if automatic {
+            switch source {
+            case .current:
+                if let line {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(line.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle).help(line.name)
+                        Text(line.sourceLabel).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(line.sourceLabel)
+                    }
+                }
+            case .discovered:
                 EndpointPicker(existing: existing, selection: Binding(get: { selection }, set: select))
-            } else {
+            case .manual:
                 manualFields
             }
+            if let line { viaField(line) }
             HStack(spacing: 14) {
                 Text("名称").foregroundStyle(.secondary)
                 if let savedNode {
@@ -74,7 +116,7 @@ struct NodeEditor: View {
                     Spacer()
                     Text("已添加").font(.caption).foregroundStyle(.secondary)
                 } else {
-                    TextField("可选，默认使用协议和地址", text: $name)
+                    TextField(source == .manual ? "可选，默认使用协议和地址" : "节点名称", text: $name)
                         .onChange(of: name) { error = nil }
                 }
             }.controlSize(.large).frame(minHeight: 28)
@@ -83,6 +125,10 @@ struct NodeEditor: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
+                if source == .discovered, let line {
+                    Text(line.sourceLabel).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle).help(line.name)
+                }
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(submitTitle, action: submit)
@@ -90,24 +136,76 @@ struct NodeEditor: View {
             }
         }
         .padding(22).frame(width: 584)
-        .onChange(of: automatic) {
+        .onChange(of: source) {
             selection = nil
+            viaChoice = nil
+            if name == suggestedName { name = edit.original?.name ?? "" }
+            suggestedName = ""
             error = nil
+        }
+    }
+
+    @ViewBuilder private func viaField(_ reference: LineReference) -> some View {
+        if source == .discovered, let reason = reference.unavailableReason {
+            Label(reason, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
+        } else if source == .discovered, !reference.viaOptions.isEmpty {
+            let choice = Binding<String?>(get: { chosenLine?.via }, set: { value in
+                guard let value, reference.viaOptions.contains(value) else { return }
+                viaChoice = (reference.id, value)
+                error = nil
+            })
+            Picker("前置线路", selection: choice) {
+                if chosenLine == nil { Text("请选择前置线路").tag(String?.none) }
+                ForEach(reference.viaOptions, id: \.self) { option in
+                    Text(option).tag(Optional(option))
+                }
+            }
+            .pickerStyle(.menu).lineLimit(1).truncationMode(.middle)
+            .help(chosenLine?.via ?? "请选择前置线路")
+        } else if let via = reference.via {
+            HStack(spacing: 14) {
+                Text("前置线路").foregroundStyle(.secondary)
+                Text(via).lineLimit(1).truncationMode(.middle).help(via)
+            }
         }
     }
 
     private func select(_ value: EndpointSelection?) {
         selection = value
         error = nil
-        guard let value else { return }
-        address = value.endpoint.address
-        kind = value.kind
+        guard let value else {
+            if name == suggestedName { name = edit.original?.name ?? "" }
+            suggestedName = ""
+            return
+        }
+        if value.line?.id != viaChoice?.lineID { viaChoice = nil }
+        let title: String
+        let detail: String
+        switch value.target {
+        case .line(let line):
+            title = line.name
+            detail = line.profile
+        case .local(let endpoint, let selectedKind):
+            address = endpoint.address
+            kind = selectedKind
+            title = endpoint.name
+            detail = "\(kind.title) \(endpoint.port)"
+        }
         guard name.isEmpty || name == suggestedName else { return }
-        let title = value.endpoint.name
-        let taken = existing.contains { $0.id != edit.original?.id && $0.name.localizedCaseInsensitiveCompare(title) == .orderedSame }
-        let suffix = taken ? " · \(kind.title) \(value.endpoint.port)" : ""
-        suggestedName = String(title.prefix(60 - suffix.count)) + suffix
+        suggestedName = availableName(title, detail: detail)
         name = suggestedName
+    }
+
+    private func availableName(_ title: String, detail: String) -> String {
+        let base = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        var candidate = String(base.prefix(60))
+        var index = 1
+        while existing.contains(where: { $0.id != edit.original?.id && $0.name.localizedCaseInsensitiveCompare(candidate) == .orderedSame }) {
+            let suffix = " · \(detail.prefix(24))" + (index == 1 ? "" : " \(index)")
+            candidate = String(base.prefix(60 - suffix.count)) + suffix
+            index += 1
+        }
+        return candidate
     }
 
     private var manualFields: some View {
@@ -138,8 +236,16 @@ struct NodeEditor: View {
     private func submit() {
         guard canSave else { return }
         do {
-            let node = try LaneNode.parse(address, defaultKind: kind, name: savedNode?.name ?? name,
-                                          id: edit.original?.id ?? edit.id)
+            let id = edit.original?.id ?? edit.id
+            let label = (savedNode?.name ?? name).trimmingCharacters(in: .whitespacesAndNewlines)
+            let node: LaneNode
+            if let line = chosenLine {
+                let title = label.isEmpty ? availableName(line.name, detail: line.profile) : label
+                node = LaneNode(id: id, name: title, line: line)
+                try node.check()
+            } else {
+                node = try LaneNode.parse(address, defaultKind: kind, name: label, id: id)
+            }
             try save(node)
             dismiss()
         } catch { self.error = error.localizedDescription }

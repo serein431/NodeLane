@@ -10,7 +10,7 @@ final class Session {
     private var process: Process?
     private var executable: URL?
     private var timer: DispatchSourceTimer?
-    private var plan: LanePlan?
+    private var request: LaunchRequest?
     private var monitor: NetworkRecovery?
     private var attempts: [TimeInterval] = []
     private var interface = ""
@@ -23,12 +23,13 @@ final class Session {
 
     func start(_ data: Data) throws {
         guard data.count <= LaneService.maxPlanBytes,
-              let requested = try? JSONDecoder().decode(LanePlan.self, from: data) else {
+              let incoming = try? JSONDecoder().decode(LaunchRequest.self, from: data) else {
             throw PlanError("无法读取应用分流配置。")
         }
+        let requested = incoming.plan
         try requested.check()
         guard !requested.activeRules.isEmpty else { throw PlanError("请先为应用选择节点。") }
-        if plan == requested, process?.isRunning == true { return }
+        if request == incoming, process?.isRunning == true { return }
         guard process == nil && timer == nil else { throw PlanError("请先停止正在运行的分流。") }
         for rule in requested.activeRules {
             var info = stat()
@@ -44,10 +45,10 @@ final class Session {
         do {
             let interface = "utun\(Int.random(in: 1024...32767))"
             let before = try Routing.snapshot(interface: interface)
-            let config = try Routing.configuration(plan: requested, interface: interface, snapshot: before)
+            let config = try Routing.configuration(plan: requested, interface: interface, snapshot: before, routes: incoming.routes)
             self.interface = interface
             executable = try installation.stageCore()
-            plan = requested
+            request = incoming
             try launch(config)
             let source = DispatchSource.makeTimerSource(queue: queue)
             source.schedule(deadline: .now() + 2, repeating: 2, leeway: .milliseconds(250))
@@ -63,10 +64,7 @@ final class Session {
     private func launch(_ config: Data) throws {
         guard process == nil, let executable else { throw PlanError("分流内核尚未就绪。") }
         let folder = executable.deletingLastPathComponent()
-        let settings = folder.appendingPathComponent("plan.json")
-        try config.write(to: settings, options: .withoutOverwriting)
-        defer { try? FileManager.default.removeItem(at: settings) }
-        let input = try FileHandle(forReadingFrom: settings)
+        let input = try anonymousInput(config, in: folder)
         defer { try? input.close() }
         let task = Process()
         task.executableURL = executable
@@ -94,7 +92,7 @@ final class Session {
     }
 
     private func checkNetwork() {
-        guard let plan, var recovery = monitor else { return }
+        guard let request, var recovery = monitor else { return }
         let snapshot = try? Routing.snapshot(interface: interface)
         let decision = recovery.observe(snapshot, coreAlive: process?.isRunning == true)
         monitor = recovery
@@ -115,7 +113,7 @@ final class Session {
                 try terminate()
                 let before = try Routing.snapshot(interface: interface)
                 if let conflict = before.conflict { fail(conflict); return }
-                let config = try Routing.configuration(plan: plan, interface: interface, snapshot: before)
+                let config = try Routing.configuration(plan: request.plan, interface: interface, snapshot: before, routes: request.routes)
                 try launch(config)
             } catch {
                 do { try terminate() } catch { fail(error.localizedDescription); return }
@@ -144,7 +142,7 @@ final class Session {
         status = ServiceStatus(phase: .stopping)
         try terminate()
         monitor = nil
-        plan = nil
+        request = nil
         attempts.removeAll()
         if let executable { try? FileManager.default.removeItem(at: executable.deletingLastPathComponent()) }
         executable = nil

@@ -7,12 +7,57 @@ public enum ProxyKind: String, Codable, CaseIterable, Sendable {
     public var title: String { rawValue.uppercased() }
 }
 
+public struct LineReference: Codable, Hashable, Identifiable, Sendable {
+    public let client: String
+    public let profile: String
+    public let profileKey: String
+    public let name: String
+    public let kind: String
+    public private(set) var via: String?
+    public private(set) var viaOptions: [String] = []
+    public private(set) var unavailableReason: String?
+    private enum CodingKeys: String, CodingKey { case client, profile, profileKey, name, kind, via }
+    public var sourceID: String { "\(client)/\(profileKey)/\(kind)/\(name.utf8.count)/\(name)" }
+    public var id: String { "\(sourceID)/\(via ?? "")" }
+
+    public init(client: String, profile: String, profileKey: String, name: String, kind: String,
+                via: String? = nil, viaOptions: [String] = [], unavailableReason: String? = nil) {
+        self.client = client
+        self.profile = profile
+        self.profileKey = profileKey
+        self.name = name
+        self.kind = kind
+        self.via = via
+        self.viaOptions = viaOptions
+        self.unavailableReason = unavailableReason
+    }
+
+    public func choosingVia(_ value: String) -> Self {
+        var result = self
+        if viaOptions.contains(value) { result.via = value }
+        return result
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id && lhs.profile == rhs.profile }
+    public func hash(into hasher: inout Hasher) { hasher.combine(id); hasher.combine(profile) }
+
+    func check() throws {
+        for field in [client, profile, profileKey, name, kind] + [via].compactMap({ $0 }) {
+            guard !field.isEmpty, field.utf8.count <= 1024,
+                  field.rangeOfCharacter(from: .controlCharacters) == nil else {
+                throw PlanError("线路来源无效，请重新选择线路。")
+            }
+        }
+    }
+}
+
 public struct LaneNode: Identifiable, Codable, Equatable, Sendable {
     public var id: UUID
     public var name: String
     public var host: String
     public var port: Int
     public var kind: ProxyKind
+    public var line: LineReference?
 
     public init(id: UUID = UUID(), name: String, host: String, port: Int, kind: ProxyKind) {
         self.id = id
@@ -22,15 +67,28 @@ public struct LaneNode: Identifiable, Codable, Equatable, Sendable {
         self.kind = kind
     }
 
-    public var endpoint: String { host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)" }
+    public init(id: UUID = UUID(), name: String, line: LineReference) {
+        self.init(id: id, name: name, host: "", port: 0, kind: .socks5)
+        self.line = line
+    }
+
+    public var endpoint: String {
+        if let line { return "\(line.client) · \(line.profile) · \(line.name)" }
+        return host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)"
+    }
 
     public func hasSameEndpoint(as other: LaneNode) -> Bool {
-        kind == other.kind && port == other.port && host.caseInsensitiveCompare(other.host) == .orderedSame
+        if line != nil || other.line != nil { return line?.id == other.line?.id }
+        return kind == other.kind && port == other.port && host.caseInsensitiveCompare(other.host) == .orderedSame
     }
 
     public func check() throws {
-        guard (1...65535).contains(port) else { throw PlanError("端口应在 1 到 65535 之间。") }
         guard name.isValidLaneLabel else { throw PlanError("请填写 1 到 60 个字符的节点名称。") }
+        if let line {
+            guard host.isEmpty, port == 0 else { throw PlanError("线路和代理地址不能同时设置。") }
+            return try line.check()
+        }
+        guard (1...65535).contains(port) else { throw PlanError("端口应在 1 到 65535 之间。") }
         var bytes = in6_addr()
         if !host.utf8.contains(0), inet_pton(AF_INET6, host, &bytes) == 1 { return }
         let labels = host.split(separator: ".", omittingEmptySubsequences: false)

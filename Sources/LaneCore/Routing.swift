@@ -5,24 +5,15 @@ import Network
 public enum Routing {
     public static let tunnelAddresses = ["172.30.253.1/30", "fd91:848f:634e:1::1/126"]
 
-    public static func configuration(plan: LanePlan, interface: String, snapshot: NetworkSnapshot) throws -> Data {
-        try plan.check()
+    public static func configuration(plan: LanePlan, interface: String, snapshot: NetworkSnapshot,
+                                     routes: [UUID: [Data]] = [:]) throws -> Data {
+        let assigned = try LaunchRequest(plan: plan, routes: routes).outbounds()
         try snapshot.checkStart()
         guard validInterface(interface), snapshot.interface == interface else { throw PlanError("分流接口名称无效。") }
         guard !plan.activeRules.isEmpty else { throw PlanError("请先为应用选择节点。") }
 
-        let assigned = Set(plan.activeRules.compactMap(\.nodeID))
         var outbounds: [[String: Any]] = [["type": "direct", "tag": "direct"]]
-        for node in plan.nodes where assigned.contains(node.id) {
-            var outbound: [String: Any] = [
-                "tag": node.id.uuidString,
-                "server": node.host,
-                "server_port": node.port,
-                "type": node.kind == .socks5 ? "socks" : "http"
-            ]
-            if node.kind == .socks5 { outbound["version"] = "5" }
-            outbounds.append(outbound)
-        }
+        outbounds.append(contentsOf: assigned)
 
         // A child app or executable explicitly selected by the user takes precedence over its enclosing bundle.
         var rules: [[String: Any]] = []

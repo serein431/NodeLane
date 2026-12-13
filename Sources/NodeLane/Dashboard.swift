@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import LaneCore
+import LaneDiscovery
 import ServiceManagement
 
 struct LaneEvent: Identifiable, Codable {
@@ -25,7 +26,7 @@ final class Dashboard: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var status = ServiceStatus()
     @Published private(set) var events: [LaneEvent] = []
-    @Published private var applied: LanePlan?
+    @Published private var applied: LaunchRequest?
     @Published private var unreachable = false
     private var watcher: Task<Void, Never>?
     private var generation = 0
@@ -60,7 +61,7 @@ final class Dashboard: ObservableObject {
     var needsShutdown: Bool { busy || connected || (unreachable && applied != nil) }
     var needsApproval: Bool { status.phase == .requiresApproval }
     var locked: Bool { busy || loadError != nil || quitting }
-    var hasChanges: Bool { connected && applied != plan && applied != nil }
+    var hasChanges: Bool { connected && applied?.plan != plan && applied != nil }
     var canToggle: Bool { !busy && !quitting && (connected || (!locked && !plan.activeRules.isEmpty)) }
     var statusTitle: String {
         if busy { return "正在更新连接" }
@@ -77,7 +78,7 @@ final class Dashboard: ObservableObject {
     }
 
     var statusDetail: String {
-        let current = connected ? (applied ?? plan) : plan
+        let current = connected ? (applied?.plan ?? plan) : plan
         let routes = current.activeRules
         if routes.isEmpty { return current.nodes.isEmpty ? "请先添加节点" : "请为应用选择节点" }
         return "\(routes.count) 个应用 · \(Set(routes.compactMap(\.nodeID)).count) 个节点"
@@ -151,12 +152,15 @@ final class Dashboard: ObservableObject {
         Task {
             defer { if generation == revision { busy = false } }
             do {
+                var prepared: LaunchRequest?
+                if let target { prepared = try await EndpointDiscovery.prepare(target) }
+                guard generation == revision else { return }
                 if switching || target == nil { try await service.stop() }
                 guard generation == revision else { return }
-                if let target {
+                if let prepared {
                     do {
-                        try await service.start(target)
-                        applied = target
+                        try await service.start(prepared)
+                        applied = prepared
                     } catch {
                         guard generation == revision else { return }
                         if switching, let previous {

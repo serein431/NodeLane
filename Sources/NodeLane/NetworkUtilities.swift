@@ -7,6 +7,7 @@ import os
 enum PortCheck {
     static func measure(_ node: LaneNode) async throws -> Int {
         try node.check()
+        guard node.line == nil else { throw PlanError("请选择线路配置检查。") }
         guard let port = NWEndpoint.Port(rawValue: UInt16(node.port)) else { throw PlanError("端口无效。") }
         let connection = NWConnection(host: NWEndpoint.Host(node.host), port: port, using: .tcp)
         let queue = DispatchQueue(label: "com.serein431.nodelane.port-check")

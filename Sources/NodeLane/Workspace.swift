@@ -147,7 +147,7 @@ struct Workspace: View {
     }
 
     @ViewBuilder private var nodes: some View {
-        let visible = model.plan.nodes.filter { includes($0.name) || includes($0.endpoint) }
+        let visible = model.plan.nodes.filter { includes($0.name) || includes($0.sourceLabel) }
         if visible.isEmpty {
             empty(symbol: "server.rack", title: "添加第一个节点", action: "添加节点", onClick: model.addNode)
         } else {

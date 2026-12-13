@@ -6,7 +6,8 @@ public struct EndpointGroup: Identifiable, Sendable {
     public let client: String
     public let profile: String
     public let endpoints: [DiscoveredEndpoint]
-    public let lines: [String]
+    public let lineReferences: [LineReference]
+    public var lines: [String] { lineReferences.map(\.name) }
     public let note: String?
 }
 
@@ -23,6 +24,6 @@ public struct DiscoveredEndpoint: Identifiable, Sendable {
     public var address: String { host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)" }
 
     public func matches(_ node: LaneNode) -> Bool {
-        kinds.contains(node.kind) && port == node.port && host.caseInsensitiveCompare(node.host) == .orderedSame
+        node.line == nil && kinds.contains(node.kind) && port == node.port && host.caseInsensitiveCompare(node.host) == .orderedSame
     }
 }

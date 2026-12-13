@@ -51,15 +51,20 @@ public actor LaneService {
     }
 
     public func start(_ plan: LanePlan) async throws {
-        try plan.check()
+        try await start(LaunchRequest(plan: plan))
+    }
+
+    public func start(_ request: LaunchRequest) async throws {
+        let plan = request.plan
+        _ = try request.outbounds()
         guard !plan.activeRules.isEmpty else { throw PlanError("请先为应用选择节点。") }
         revision &+= 1
         let current = revision
         try await authorize()
         guard current == revision else { throw CancellationError() }
-        let data = try JSONEncoder().encode(plan)
+        let data = try JSONEncoder().encode(request)
         guard data.count <= Self.maxPlanBytes else { throw PlanError("分流规则过大，请减少应用数量。") }
-        _ = try await request { $0.start(data, reply: $1) }
+        _ = try await self.request { $0.start(data, reply: $1) }
     }
 
     public func stop() async throws {

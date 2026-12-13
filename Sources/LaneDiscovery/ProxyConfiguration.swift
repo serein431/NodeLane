@@ -34,6 +34,8 @@ struct ProxyEntry {
 struct ProxyConfiguration {
     var entries: [ProxyEntry] = []
     var lines: [String] = []
+    var definitions: [String: [LineDefinition]] = [:]
+    var groups: [String: [String]] = [:]
 
     mutating func add(_ entry: ProxyEntry?) {
         guard let entry else { return }
@@ -52,7 +54,11 @@ struct ProxyConfiguration {
 
     // Only retain display names from remote lines. Only inbound listeners supply addresses.
     static func parse(_ text: String) -> ProxyConfiguration? {
-        guard let root = try? Yams.compose(yaml: text), root.mapping != nil else { return nil }
+        guard let parsed = try? Yams.compose(yaml: text), parsed.mapping != nil else { return nil }
+        let xray = ["inbounds", "outbounds"].contains { key in
+            parsed[key]?.sequence?.contains { $0["protocol"] != nil } == true
+        }
+        guard let root = xray ? XrayConfiguration.normalize(parsed) : parsed else { return nil }
         var result = ProxyConfiguration()
         let requiresAuth = root.hasUsers("authentication")
         let host = root["allow-lan"]?.bool == false ? "127.0.0.1" : root["bind-address"]?.string ?? "127.0.0.1"
@@ -85,11 +91,32 @@ struct ProxyConfiguration {
             guard let nodes = root[key]?.sequence else { continue }
             for node in nodes {
                 if key == "outbounds", ["direct", "block", "dns", "selector", "urltest"].contains(node["type"]?.string ?? "") { continue }
-                if let name = displayName(node[field]?.string) { result.lines.append(name) }
+                guard let name = displayName(node[field]?.string), let kind = node["type"]?.string,
+                      !kind.isEmpty, name == node[field]?.string else { continue }
+                result.lines.append(name)
+                result.definitions[name, default: []].append(LineDefinition(node: node, kind: kind, native: key == "outbounds"))
+            }
+        }
+        if let groups = root["proxy-groups"]?.sequence {
+            for group in groups {
+                guard let name = group["name"]?.string, let members = group["proxies"]?.sequence else { continue }
+                result.groups[name] = members.compactMap(\.string)
+            }
+        }
+        if let outbounds = root["outbounds"]?.sequence {
+            for group in outbounds where group["type"]?.string == "selector" {
+                guard let tag = group["tag"]?.string, let members = group["outbounds"]?.sequence else { continue }
+                result.groups[tag] = members.compactMap(\.string)
             }
         }
         return result
     }
+}
+
+struct LineDefinition {
+    let node: Node
+    let kind: String
+    let native: Bool
 }
 
 private extension Node {

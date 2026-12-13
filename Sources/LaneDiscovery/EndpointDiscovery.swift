@@ -52,17 +52,33 @@ public enum EndpointDiscovery {
                     status = "监听中"
                     selectable = true
                 }
-                if let binding = entry.binding { bound.insert(binding) }
+                if selectable, let binding = entry.binding { bound.insert(binding) }
                 let label = entry.binding ?? entry.label ?? "共享入口"
                 let name = isSystem ? "系统代理 · \(entry.port)" : String("\(profile.client.rawValue) · \(label)".prefix(60))
                 rows.append(DiscoveredEndpoint(id: "\(groupID)/\(entry.key)", name: name, host: entry.host, port: entry.port,
                                                kinds: entry.kinds, binding: entry.binding, status: status, selectable: selectable))
             }
-            let lines = profile.config.lines.filter { bound.insert($0).inserted }
+            let profileKey = profile.profileKey
+            let lines = profile.config.lines.compactMap { name -> LineReference? in
+                guard bound.insert(name).inserted, let definition = profile.config.definitions[name]?.first else { return nil }
+                let viaGroup = definition.node[definition.native ? "detour" : "dialer-proxy"]?.string ?? ""
+                let reason: String?
+                if profile.config.definitions[name]?.count != 1 { reason = "配置内名称重复" }
+                else if definition.node["network"]?.string == "xhttp" { reason = "暂不支持 XHTTP" }
+                else if definition.node["fingerprint"] != nil { reason = "需原客户端校验证书" }
+                else if (try? OutboundAdapter.convert(definition.node, native: definition.native)) == nil { reason = "暂不支持此配置" }
+                else { reason = nil }
+                let options = (profile.config.groups[viaGroup] ?? []).filter {
+                    $0 != name && profile.config.definitions[$0]?.count == 1
+                }
+                let preferred = profile.selections[viaGroup].flatMap { options.contains($0) ? $0 : nil }
+                return LineReference(client: profile.client.rawValue, profile: profile.title, profileKey: profileKey,
+                                     name: name, kind: definition.kind, via: preferred ?? options.first, viaOptions: options,
+                                     unavailableReason: reason)
+            }
             guard !rows.isEmpty || !lines.isEmpty else { continue }
-            let note = rows.isEmpty ? "此配置没有独立监听入口" : nil
             result.append(EndpointGroup(id: groupID, client: profile.client.rawValue, profile: profile.title,
-                                        endpoints: rows, lines: lines, note: note))
+                                        endpoints: rows, lineReferences: lines, note: nil))
         }
         return result.sorted { lhs, rhs in
             lhs.endpoints.contains(where: \.selectable) && !rhs.endpoints.contains(where: \.selectable)
