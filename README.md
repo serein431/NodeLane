@@ -1,40 +1,91 @@
-# NodeLane
+<p align="center">
+  <img src="docs/images/banner.png" width="100%" alt="NodeLane">
+</p>
 
-<img src="Resources/NodeLane.png" width="90" alt="NodeLane 应用图标">
+<p align="center"><strong>原生 macOS 应用分流工具，为每个应用单独选择代理节点。</strong></p>
 
-NodeLane 是一款原生 macOS 应用。为每个应用或命令行程序选择配置里的线路、本地 HTTP 或 SOCKS5 入口，在菜单栏切换分流方案。
+<p align="center">
+  <a href="https://github.com/serein431/NodeLane/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/serein431/NodeLane?label=release&amp;color=c6603b"></a>
+  <img alt="macOS 14 或更高版本" src="https://img.shields.io/badge/macOS-14%2B-393837?logo=apple&amp;logoColor=white">
+  <img alt="Apple Silicon" src="https://img.shields.io/badge/Apple%20Silicon-arm64-326967">
+</p>
 
-## 定制自己的工作方式
+<p align="center">
+  <a href="https://github.com/serein431/NodeLane/releases/latest/download/NodeLane-arm64.zip"><strong>下载 Mac 版</strong></a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#兼容性">兼容性</a> ·
+  <a href="https://github.com/serein431/NodeLane/releases">更新记录</a> ·
+  <a href="https://github.com/serein431/NodeLane/issues">反馈问题</a>
+</p>
 
-- **分流方案**　点击侧栏的“日常”，复制一份作为“开发”或“办公”。每个方案单独保存应用和分配关系，所有方案共用节点库。
-- **分享模板**　从方案菜单导出 JSON。模板只保留应用文件名和编号，接收者在导入时为编号选择本机节点。自定义程序的文件名也会出现在模板里。
-- **外观**　从侧栏齿轮或 `⌘,` 切换主题、强调色、行距、路径显示和菜单栏方案列表。
+让编辑器使用「开发环境」里的东京节点，给 Notion 选「工作空间」里的新加坡节点，Safari 继续跟随系统。NodeLane 可以同时使用多份配置里的节点，**无需为每个节点单独开端口**。
 
-## 使用
+![NodeLane 应用分流窗口，展示各应用选用的节点、客户端和来源配置](docs/images/workspace.png)
 
-1. 把 `NodeLane.app` 放进“应用程序”。首次打开时会将本机兼容的旧版节点和规则导入独立配置。
-2. 在“代理节点”点加号，搜索配置名或线路名，直接选中线路并保存。也可以选择正在监听的本地入口，或切换到“手动填写”粘贴代理地址。
-3. 将应用拖到“应用分流”，或用加号选取可执行文件。点击应用右侧的菜单选择节点。选“跟随系统”可移除该应用的指定节点。
-4. 点击“开启分流”，在 macOS 提示时允许 NodeLane 后台运行。切换工具前先停止原有的应用分流或 TUN，保留提供上游端口的客户端。
+## 快速开始
 
-运行中修改规则后，点击“应用更改”统一生效。关闭窗口后可以从菜单栏重新打开。端口检查仅尝试建立到所选地址的 TCP 连接。配置位于 `~/Library/Application Support/com.serein431.nodelane/plan.json`。
+1. **安装。** 下载并解压 `NodeLane-arm64.zip`，把 `NodeLane.app` 拖到「应用程序」。升级时先退出旧版。当前安装包适用于搭载 Apple 芯片、运行 macOS 14 或更高版本的 Mac，采用本地签名，尚未经过 Apple 公证。
+2. **添加应用。** 把应用拖进「应用分流」，或点右上角的 `+` 选择应用或命令行可执行文件。
+3. **指定节点。** 点应用右侧的「从配置选…」，在左栏选配置，右栏选节点，点「分配节点」。也可以在顶部搜索节点名、配置名或客户端。
+4. **开启分流。** 先停用其他接管默认路由的 TUN 或 VPN，再点「开启分流」。首次使用时按 macOS 提示允许后台助手运行。运行中修改规则或切换方案后，点「应用更改」使新规则生效。
 
-## 自动发现
+下图把 Visual Studio Code 分配给「开发环境」里的「新加坡 01」。即使其他配置也有同名节点，NodeLane 仍按选定的配置读取。两张界面图均使用示例数据。
 
-打开选择器或点击刷新时，NodeLane 会读取本机 FlClash、Clash Verge Rev、ClashMac 的配置清单和生成配置，以及 Clash、Mihomo、sing-box、V2Ray、Xray 的常用配置路径和 macOS 系统代理。识别过程在本地完成，通过系统监听表核对端口和进程。
+<p align="center"><img src="docs/images/picker.png" width="760" alt="为 Visual Studio Code 选择节点，左栏列出配置，右栏选中新加坡 01"></p>
 
-其他客户端可从配置来源菜单关联本地 YAML 或 JSON，支持 Clash 系列 `proxies`、sing-box `outbounds` 以及标准 V2Ray 和 Xray 的常用出站格式。移除来源只取消文件关联。带前置策略组的线路可以单独选定前置节点。XHTTP 和需要原客户端校验整张证书指纹的配置会显示相应提示，这类线路可以通过原客户端提供的本地入口使用。
+## 如何选择线路
 
-选择配置里的具体线路时，NodeLane 记录来源、配置标识和线路名。开启或应用分流时，它从本机配置中读取所选线路和必要的前置代理，交给内置内核连接。不同应用可以同时使用不同线路，原客户端的全局选择和端口设置由原客户端管理。来源配置被删除或线路更名时，在“编辑节点”中重新选择。检查线路会验证配置和内核兼容性。
+| 使用场景 | 选择方式 | 连接行为 |
+| --- | --- | --- |
+| 让应用固定使用一条线路 | **配置节点** | 开启分流或应用更改时，从指定配置读取该节点和所需的前置代理，由内置内核连接。可选原客户端当前未启用的配置。 |
+| 让原客户端决定线路 | **代理入口** | 共享端口跟随原客户端的规则，独立端口使用它绑定的节点或策略组。需保持提供入口的客户端运行。 |
+| 已知代理地址 | **手动填写** | 填入 `主机:端口` 或免认证的 HTTP、SOCKS5 地址。混合端口可选择协议。 |
+| 取消单个应用的分配 | **跟随系统** | 从该应用的节点菜单中移除指定节点。 |
 
-选择本地入口时，共享端口跟随客户端规则，独立端口显示绑定的线路或策略组。混合端口可选 SOCKS5 或 HTTP。
+同一节点可以分给多个应用。给其中一个应用换线路时，在该应用右侧重新选择即可。「代理节点」中的编辑操作会更新所有引用它的应用。
 
-## 网络变化
+## 兼容性
 
-系统 DNS 顺序变化、重复地址或短暂消失时继续使用现有连接。网络恢复后，助手会检查接口和路由。持续的路由异常会触发有限重连。遇到其他 VPN 或 TUN 接管默认路由时，打开“连接记录”查看冲突原因。
+| 来源 | 识别方式 |
+| --- | --- |
+| FlClash、Clash Verge Rev、ClashMac | 读取配置清单、本地配置文件和运行中的代理入口。 |
+| Clash、Mihomo、sing-box、V2Ray、Xray | 扫描常用配置目录，解析支持的 `proxies` 或 `outbounds` 条目。 |
+| 其他客户端 | 从「配置来源」选择「添加本地配置…」，关联兼容的 YAML 或 JSON 文件，或使用客户端提供的代理入口。 |
+| macOS 系统代理 | 读取系统配置的 HTTP、HTTPS 和 SOCKS 入口，并核对本地端口的监听状态。 |
 
-## 构建
+带前置策略组的线路可在选择器中指定「前置线路」。XHTTP 和部分需要原客户端校验证书指纹的线路，请通过原客户端的本地入口使用。
 
-使用 macOS 14 或更高版本与 Swift 5.10 或更高版本。在项目目录运行 `./scripts/build.sh` 生成 `dist/NodeLane.app` 和对应架构的 ZIP。首次构建会获取并校验固定版本的 sing-box 压缩包，也可将原版压缩包放入 `.tools` 供离线构建使用。当前本地构建支持 Apple Silicon，其他架构需要设置 `CODE_SIGN_IDENTITY`，使应用、助手和内核使用同一开发团队签名。带 XCTest 的 Xcode 工具链可用 `swift test` 运行测试。
+## 方案与数据
 
-NodeLane 使用 SwiftUI 和 AppKit。首次构建时，SwiftPM 会获取解析本地配置所需的 [Yams 6.2.2](https://github.com/jpsim/Yams/tree/6.2.2)。网络转发由独立进程 [sing-box 1.14.4](https://github.com/SagerNet/sing-box/tree/v1.14.4) 提供，随包附有其 [许可证声明](Resources/sing-box-LICENSE.txt) 和 [GPLv3 全文](Resources/GPL-3.0.txt)。
+- **切换方案**　从侧栏的方案菜单新建或复制方案，分别保存办公、开发等场景的应用分配。所有方案共用节点库，关闭窗口后可从菜单栏切换。
+- **分享模板**　选择「导出分享模板…」生成 JSON。模板保留应用文件名和节点编号，接收者导入时为每个编号指定本机节点。自定义程序名也会出现在模板中。
+- **本地存储**　应用分配和节点库保存在 `~/Library/Application Support/com.serein431.nodelane/plan.json`。配置节点保存来源引用，连接时再读取线路参数。取消关联会保留原配置文件。首次启动会尝试导入本机兼容的旧版规则。
+- **外观**　按 `⌘,` 可调整主题、强调色、行距、路径显示和菜单栏方案列表。
+
+## 常见问题
+
+<details>
+<summary><strong>为什么找不到配置或节点？</strong></summary>
+
+在「配置节点」中点刷新。若来源在自定义目录，从「配置来源」添加本地文件。配置被删除、线路更名或出现同名冲突时，请重新选择节点。灰色条目会显示具体原因。
+
+</details>
+
+<details>
+<summary><strong>如何检查节点和网络状态？</strong></summary>
+
+「代理节点」中的线路检查会验证配置能否由内核加载，端口检查会尝试建立 TCP 连接。切换网络或从休眠中恢复后，后台助手会检查接口和路由，遇到持续异常时会有限次重连。DNS 地址顺序改变、重复或短暂消失时会保留现有连接。可在「连接记录」查看恢复进度和路由冲突。
+
+</details>
+
+## 从源码构建
+
+准备 macOS 14 或更高版本和 Swift 5.10 或更高版本。在项目根目录运行以下命令。
+
+```sh
+./scripts/build.sh
+```
+
+构建产物为 `dist/NodeLane.app` 和对应架构的 ZIP。脚本会下载并校验固定版本的 sing-box，也可预先将官方原版压缩包放入 `.tools/`。Intel 构建需要设置 `CODE_SIGN_IDENTITY`，使应用、助手和内核使用同一开发团队签名。使用带 XCTest 的 Xcode 工具链时，可运行 `swift test`。
+
+NodeLane 使用 SwiftUI 和 AppKit 构建界面，通过 [Yams 6.2.2](https://github.com/jpsim/Yams/tree/6.2.2) 解析 YAML，由独立运行的 [sing-box 1.14.4](https://github.com/SagerNet/sing-box/tree/v1.14.4) 负责转发。相关许可随安装包分发。[sing-box 许可声明](Resources/sing-box-LICENSE.txt) · [GPLv3 全文](Resources/GPL-3.0.txt)

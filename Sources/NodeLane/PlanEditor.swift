@@ -82,6 +82,9 @@ extension Dashboard {
 
     func saveNode(_ node: LaneNode, assignTo ruleID: UUID? = nil) throws {
         try commit { plan in
+            if let ruleID, !plan.rules.contains(where: { $0.id == ruleID }) {
+                throw PlanError("当前方案中的应用已变化，请重新选择应用。")
+            }
             if !plan.nodes.contains(where: { $0.id == node.id }),
                let existing = plan.nodes.first(where: { $0.hasSameEndpoint(as: node) }) {
                 guard let ruleID, let index = plan.rules.firstIndex(where: { $0.id == ruleID }) else {

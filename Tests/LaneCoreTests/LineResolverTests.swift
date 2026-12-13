@@ -3,6 +3,46 @@ import LaneCore
 @testable import LaneDiscovery
 
 final class LineResolverTests: XCTestCase {
+    func testPinnedNodeKeepsItsSourceAcrossClientProfileChanges() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let client = root.appendingPathComponent("Library/Application Support/io.github.clash-verge-rev.clash-verge-rev")
+        let profiles = client.appendingPathComponent("profiles")
+        try FileManager.default.createDirectory(at: profiles, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func select(_ key: String) throws {
+            let manifest = """
+            current: \(key)
+            items:
+              - {uid: first, type: remote, file: first.yaml, name: Studio}
+              - {uid: second, type: local, file: second.yaml, name: Office}
+            """
+            try Data(manifest.utf8).write(to: client.appendingPathComponent("profiles.yaml"))
+        }
+        func config(_ port: Int) -> String {
+            "proxies: [{name: Work, type: http, server: localhost, port: \(port)}]"
+        }
+        try Data(config(9001).utf8).write(to: profiles.appendingPathComponent("first.yaml"))
+        try Data(config(9002).utf8).write(to: profiles.appendingPathComponent("second.yaml"))
+        let live = "mixed-port: 7890\n" + config(9001)
+        try Data(live.utf8).write(to: client.appendingPathComponent("clash-verge.yaml"))
+        try select("first")
+        let reader = ClientProfiles(home: root)
+        let initial = reader.read(custom: [])
+        let groups = EndpointDiscovery.groups(initial, system: ProxyConfiguration(), ports: nil)
+        let pinned = try XCTUnwrap(groups.first { $0.profile == "Office" }?.lineReferences.first)
+        let encoded = try JSONEncoder().encode(pinned)
+        let restored = try JSONDecoder().decode(LineReference.self, from: encoded)
+        // The client has switched, but its generated configuration still belongs to Studio.
+        try select("second")
+        let switched = reader.read(custom: [])
+        XCTAssertEqual(switched.first(where: \.runtime)?.config.entries.first?.port, 7890)
+        for snapshot in [initial, switched] {
+            let data = try XCTUnwrap(EndpointDiscovery.resolve(restored, in: snapshot).first)
+            let outbound = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(outbound["server_port"] as? Int, 9002)
+        }
+    }
+
     func testMultipleFormatsAndMissingSource() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

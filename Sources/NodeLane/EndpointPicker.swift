@@ -24,20 +24,21 @@ struct EndpointSelection {
 
 struct EndpointPicker: View {
     let existing: [LaneNode]
+    let linesOnly: Bool
+    let preferred: LineReference?
     @Binding var selection: EndpointSelection?
     @State private var groups: [EndpointGroup] = []
     @State private var query = ""
     @State private var refreshID = 0
     @State private var scanning = true
     @State private var addingSources = false
-    @State private var expandedGroups: Set<String> = []
+    @State private var profileID: String?
 
     private var searchText: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var results: [SearchGroup] {
-        let saved = Set(existing.compactMap { $0.line?.sourceID })
         let text = searchText
-        return groups.compactMap { SearchGroup($0, query: text, saved: saved) }
+        return groups.compactMap { SearchGroup($0, query: text, linesOnly: linesOnly) }
     }
 
     var body: some View {
@@ -45,7 +46,7 @@ struct EndpointPicker: View {
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("搜索线路、配置、客户端或地址", text: $query)
+                    TextField(linesOnly ? "搜索节点、配置或客户端" : "搜索入口、协议或地址", text: $query)
                         .textFieldStyle(.plain)
                     if !query.isEmpty {
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
@@ -61,7 +62,7 @@ struct EndpointPicker: View {
                 }.disabled(scanning || addingSources).help("刷新线路和本地入口").keyboardShortcut("r")
             }
             content
-                .frame(maxWidth: .infinity).frame(height: 268)
+                .frame(maxWidth: .infinity).frame(height: 304)
                 .background(.background).clipShape(RoundedRectangle(cornerRadius: 7))
                 .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.quaternary) }
         }
@@ -72,8 +73,13 @@ struct EndpointPicker: View {
             scanning = true
             let updated = await EndpointDiscovery.scan()
             guard !Task.isCancelled else { return }
-            groups = updated
-            expandedGroups.formIntersection(updated.map(\.id))
+            groups = updated.filter { linesOnly ? !$0.lineReferences.isEmpty : !$0.endpoints.isEmpty }
+            if !groups.contains(where: { $0.id == profileID }) {
+                profileID = groups.first { group in
+                    guard let preferred else { return false }
+                    return group.lineReferences.contains { $0.sourceID == preferred.sourceID }
+                }?.id ?? groups.first?.id
+            }
             scanning = false
             validate(previous)
         }
@@ -95,11 +101,17 @@ struct EndpointPicker: View {
         if scanning {
             ProgressView("正在查找线路和本地入口…").controlSize(.small)
         } else if groups.isEmpty {
-            ContentUnavailableView("未发现线路或本地入口", systemImage: "network.slash")
+            ContentUnavailableView {
+                Label(linesOnly ? "未发现配置节点" : "未发现代理入口", systemImage: "network.slash")
+            } description: {
+                if linesOnly { Text("可在“配置来源”中添加本地 YAML 或 JSON 文件。") }
+            }
         } else {
             let sections = results
             if sections.isEmpty {
-                ContentUnavailableView("没有匹配的入口或线路", systemImage: "magnifyingglass")
+                ContentUnavailableView("没有匹配的结果", systemImage: "magnifyingglass")
+            } else if linesOnly, let current = sections.first(where: { $0.id == profileID }) ?? sections.first {
+                lineBrowser(sections, current: current)
             } else {
                 List {
                     ForEach(sections) { section in profileSection(section) }
@@ -108,20 +120,42 @@ struct EndpointPicker: View {
         }
     }
 
+    private func lineBrowser(_ sections: [SearchGroup], current: SearchGroup) -> some View {
+        let saved = Set(existing.compactMap { $0.line?.sourceID })
+        let profile = Binding<String?>(get: { current.id }, set: { id in
+            guard let id, id != current.id else { return }
+            selection = nil
+            profileID = id
+        })
+        return HStack(spacing: 0) {
+            List(sections, selection: profile) { section in
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(section.group.profile).fontWeight(.medium).truncationMode(.middle)
+                        Text(section.group.client).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 2)
+                    Text("\(section.lines.count)").monospacedDigit().font(.caption).foregroundStyle(.secondary)
+                }.lineLimit(1).padding(.vertical, 5).tag(section.id).help(section.group.profile)
+            }
+            .listStyle(.sidebar).frame(width: 200).accessibilityLabel("代理配置")
+            Divider()
+            List(current.lines) { line in
+                LineRow(line: line, selected: selection?.line?.sourceID == line.sourceID, saved: saved.contains(line.sourceID)) {
+                    profileID = current.id
+                    selection = EndpointSelection(groupID: current.id, target: .line(line))
+                }
+            }
+            .id(current.id).listStyle(.inset(alternatesRowBackgrounds: false)).accessibilityLabel("配置内的节点")
+        }
+    }
+
     private func profileSection(_ section: SearchGroup) -> some View {
         let current = selection?.groupID == section.id ? selection : nil
-        let expanded = expandedGroups.contains(section.id)
-        let canFold = searchText.isEmpty && section.lines.count > 4
-        let lines = canFold && !expanded ? section.preview(including: current?.line) : section.lines
         return Section {
             ForEach(section.endpoints) { endpoint in
                 EndpointRow(endpoint: endpoint, existing: existing, selectedKind: current?.selectedKind(for: endpoint)) { kind in
                     selection = EndpointSelection(groupID: section.id, target: .local(endpoint, kind))
-                }
-            }
-            ForEach(lines) { line in
-                LineRow(line: line, selected: current?.line?.id == line.id, saved: section.saved.contains(line.sourceID)) {
-                    selection = EndpointSelection(groupID: section.id, target: .line(line))
                 }
             }
             if section.group.lineReferences.isEmpty, let note = section.group.note, !note.isEmpty {
@@ -132,13 +166,6 @@ struct EndpointPicker: View {
                 Text(section.group.client).fontWeight(.semibold)
                 Text(section.group.profile).foregroundStyle(.secondary).truncationMode(.middle).help(section.group.profile)
                 Spacer(minLength: 4)
-                if canFold {
-                    Button {
-                        if expanded { expandedGroups.remove(section.id) } else { expandedGroups.insert(section.id) }
-                    } label: {
-                        Label(expanded ? "收起" : "全部 \(section.lines.count) 条线路", systemImage: expanded ? "chevron.up" : "chevron.down")
-                    }.buttonStyle(.link).fixedSize()
-                }
             }.lineLimit(1)
         }
     }
@@ -148,12 +175,10 @@ private struct SearchGroup: Identifiable {
     let group: EndpointGroup
     let endpoints: [DiscoveredEndpoint]
     let lines: [LineReference]
-    let saved: Set<LineReference.ID>
     var id: String { group.id }
 
-    init?(_ group: EndpointGroup, query: String, saved: Set<LineReference.ID>) {
+    init?(_ group: EndpointGroup, query: String, linesOnly: Bool) {
         self.group = group
-        self.saved = saved
         let all = query.isEmpty || group.client.localizedStandardContains(query) || group.profile.localizedStandardContains(query)
         endpoints = all ? group.endpoints : group.endpoints.filter { endpoint in
             endpoint.name.localizedStandardContains(query) || endpoint.address.localizedStandardContains(query)
@@ -163,19 +188,7 @@ private struct SearchGroup: Identifiable {
         lines = all ? group.lineReferences : group.lineReferences.filter {
             $0.name.localizedStandardContains(query) || $0.kind.localizedStandardContains(query)
         }
-        guard all || !endpoints.isEmpty || !lines.isEmpty else { return nil }
-    }
-
-    func preview(including selected: LineReference?) -> [LineReference] {
-        var preview = Array(lines.lazy.filter { saved.contains($0.sourceID) }.prefix(4))
-        let remaining = 4 - preview.count
-        preview.append(contentsOf: lines.lazy.filter { !saved.contains($0.sourceID) }.prefix(remaining))
-        if let selected, !preview.contains(where: { $0.id == selected.id }),
-           let match = lines.first(where: { $0.id == selected.id }) {
-            _ = preview.popLast()
-            preview.append(match)
-        }
-        return preview
+        guard linesOnly ? !lines.isEmpty : !endpoints.isEmpty else { return nil }
     }
 
     func refreshed(_ previous: EndpointSelection.Target) -> EndpointSelection.Target? {

@@ -5,11 +5,12 @@ import LaneDiscovery
 struct NodeEdit: Identifiable {
     let id = UUID()
     var original: LaneNode?
-    var assignTo: UUID?
+    var assignTo: LaneRule?
+    var localEntry = false
 }
 
 struct NodeEditor: View {
-    private enum Source { case current, discovered, manual }
+    private enum Source { case current, lines, ports, manual }
 
     let edit: NodeEdit
     let existing: [LaneNode]
@@ -30,7 +31,9 @@ struct NodeEditor: View {
         self.existing = existing
         self.save = save
         let original = edit.original
-        let mode: Source = original?.line != nil ? .current : (original == nil ? .discovered : .manual)
+        let mode: Source
+        if let original { mode = original.line == nil ? .manual : .current }
+        else { mode = edit.localEntry ? .ports : .lines }
         _source = State(initialValue: mode)
         _name = State(initialValue: edit.original?.name ?? "")
         _address = State(initialValue: mode == .manual ? original?.endpoint ?? "" : "")
@@ -40,14 +43,14 @@ struct NodeEditor: View {
     private var line: LineReference? {
         switch source {
         case .current: return edit.original?.line
-        case .discovered: return selection?.line
-        case .manual: return nil
+        case .lines: return selection?.line
+        case .ports, .manual: return nil
         }
     }
 
     // Keep the discovery row's ID stable while the chosen route changes.
     private var chosenLine: LineReference? {
-        guard source == .discovered, let reference = line else { return line }
+        guard source == .lines, let reference = line else { return line }
         guard reference.unavailableReason == nil else { return nil }
         guard !reference.viaOptions.isEmpty else { return reference }
         let via = viaChoice?.lineID == reference.id ? viaChoice?.value : reference.via
@@ -62,7 +65,7 @@ struct NodeEditor: View {
             guard let line = chosenLine else { return nil }
             candidate = LaneNode(id: edit.id, name: line.name, line: line)
         } else {
-            guard source == .manual || selection != nil,
+            guard source == .manual || (source == .ports && selection != nil),
                   let input = try? LaneNode.parse(address, defaultKind: kind, name: kind.title, id: edit.id) else { return nil }
             candidate = input
         }
@@ -74,26 +77,33 @@ struct NodeEditor: View {
         if savedNode != nil { return edit.assignTo != nil }
         switch source {
         case .current: return line != nil
-        case .discovered: return selection != nil
+        case .lines: return chosenLine != nil
+        case .ports: return selection != nil && selection?.line == nil
         case .manual: return !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }
 
     private var submitTitle: String {
         guard edit.assignTo != nil else { return "保存" }
-        return savedNode == nil ? "保存并选用" : "选用"
+        return "分配节点"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text(edit.original == nil ? "添加节点" : "编辑节点").font(.title2.bold())
+                if let rule = edit.assignTo {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: rule.path)).resizable().frame(width: 30, height: 30)
+                    Text("为 \(rule.name) 选择节点").font(.title2.bold()).lineLimit(1).truncationMode(.middle).help(rule.name)
+                } else {
+                    Text(edit.original == nil ? "添加节点" : "编辑节点").font(.title2.bold())
+                }
                 Spacer()
                 Picker("节点来源", selection: $source) {
                     if edit.original?.line != nil { Text("当前线路").tag(Source.current) }
-                    Text("自动发现").tag(Source.discovered)
+                    Text("配置节点").tag(Source.lines)
+                    Text("代理入口").tag(Source.ports)
                     Text("手动填写").tag(Source.manual)
-                }.pickerStyle(.segmented).labelsHidden().frame(width: edit.original?.line == nil ? 200 : 286)
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
             }
             switch source {
             case .current:
@@ -103,30 +113,35 @@ struct NodeEditor: View {
                         Text(line.sourceLabel).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(line.sourceLabel)
                     }
                 }
-            case .discovered:
-                EndpointPicker(existing: existing, selection: Binding(get: { selection }, set: select))
+            case .lines, .ports:
+                EndpointPicker(existing: existing, linesOnly: source == .lines,
+                               preferred: edit.original?.line ?? existing.first(where: { $0.id == edit.assignTo?.nodeID })?.line,
+                               selection: Binding(get: { selection }, set: select))
+                    .id(source)
             case .manual:
                 manualFields
             }
             if let line { viaField(line) }
-            HStack(spacing: 14) {
-                Text("名称").foregroundStyle(.secondary)
-                if let savedNode {
-                    Text(savedNode.name).lineLimit(1).help(savedNode.name)
-                    Spacer()
-                    Text("已添加").font(.caption).foregroundStyle(.secondary)
-                } else {
-                    TextField(source == .manual ? "可选，默认使用协议和地址" : "节点名称", text: $name)
-                        .onChange(of: name) { error = nil }
-                }
-            }.controlSize(.large).frame(minHeight: 28)
+            if edit.assignTo == nil || source != .lines {
+                HStack(spacing: 14) {
+                    Text("名称").foregroundStyle(.secondary)
+                    if let savedNode {
+                        Text(savedNode.name).lineLimit(1).help(savedNode.name)
+                        Spacer()
+                        Text("已添加").font(.caption).foregroundStyle(.secondary).fixedSize()
+                    } else {
+                        TextField(source == .manual ? "可选，默认使用协议和地址" : "节点名称", text: $name)
+                            .onChange(of: name) { error = nil }
+                    }
+                }.controlSize(.large).frame(minHeight: 28)
+            }
             if let error {
                 Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
-                if source == .discovered, let line {
-                    Text(line.sourceLabel).font(.caption).foregroundStyle(.secondary)
+                if source == .lines, let line {
+                    Text("\(line.profile) · \(line.name)").font(.callout).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle).help(line.name)
                 }
                 Spacer()
@@ -135,20 +150,20 @@ struct NodeEditor: View {
                     .keyboardShortcut(.defaultAction).disabled(!canSave)
             }
         }
-        .padding(22).frame(width: 584)
+        .padding(22).frame(width: 700)
         .onChange(of: source) {
             selection = nil
             viaChoice = nil
-            if name == suggestedName { name = edit.original?.name ?? "" }
+            if name == suggestedName || edit.assignTo != nil { name = edit.original?.name ?? "" }
             suggestedName = ""
             error = nil
         }
     }
 
     @ViewBuilder private func viaField(_ reference: LineReference) -> some View {
-        if source == .discovered, let reason = reference.unavailableReason {
+        if source == .lines, let reason = reference.unavailableReason {
             Label(reason, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
-        } else if source == .discovered, !reference.viaOptions.isEmpty {
+        } else if source == .lines, !reference.viaOptions.isEmpty {
             let choice = Binding<String?>(get: { chosenLine?.via }, set: { value in
                 guard let value, reference.viaOptions.contains(value) else { return }
                 viaChoice = (reference.id, value)

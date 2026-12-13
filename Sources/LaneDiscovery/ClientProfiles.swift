@@ -163,24 +163,28 @@ struct ClientProfiles {
         var seen = Set<String>()
         var saved: [ClientProfile] = []
         let live = readConfig(root.appendingPathComponent(runtimeFile))
-        var current: (key: String, title: String)?
+        var current: ClientProfile?
         let liveNames = Set(live?.lines ?? [])
         for (offset, item) in index.enumerated() {
             guard !item.file.contains("/"), !item.file.contains("\0"), seen.insert(item.file).inserted else { continue }
             let url = dir.appendingPathComponent(item.file)
             guard ["yaml", "yml", "json"].contains(url.pathExtension.lowercased()), let config = readConfig(url) else { continue }
             let name = item.title ?? "配置 \(offset + 1)"
-            // The generated file includes script-added listeners. During a profile change its
-            // contents may still describe the previous selection, so keep it separate on mismatch.
+            // A client can still be serving the previous profile when two profiles share line names.
+            // Only the listeners belong to the running client. Pinned lines use the saved profile.
             let selected = item.selected || (client == .clashMac && index.count == 1)
-            if selected, live != nil, Set(config.lines) == liveNames, !liveNames.isEmpty {
-                current = (item.file, name)
+            if selected, let live, Set(config.lines) == liveNames, !liveNames.isEmpty {
+                var combined = config
+                combined.entries = live.entries
+                current = ClientProfile(client: client, key: item.file, title: name, runtime: true, config: combined)
             } else {
                 saved.append(ClientProfile(client: client, key: item.file, title: name, runtime: false, config: config))
             }
         }
-        if let live {
-            saved.insert(ClientProfile(client: client, key: current?.key ?? "runtime", title: current?.title ?? "客户端配置", runtime: true, config: live), at: 0)
+        if let current {
+            saved.insert(current, at: 0)
+        } else if let live {
+            saved.insert(ClientProfile(client: client, key: "runtime", title: "客户端配置", runtime: true, config: live), at: 0)
         }
         return saved
     }

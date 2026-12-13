@@ -36,29 +36,39 @@ struct AppRow: View {
                 }
             }
             Spacer(minLength: 8)
-            Menu {
-                Button { model.assign(rule, to: nil) } label: {
-                    if assigned == nil { Label("跟随系统", systemImage: "checkmark") } else { Text("跟随系统") }
-                }
-                Divider()
-                ForEach(model.plan.nodes) { node in
-                    Button { model.assign(rule, to: node) } label: {
-                        if node.id == rule.nodeID { Label(node.name, systemImage: "checkmark") } else { Text(node.name) }
+            VStack(alignment: .leading, spacing: 3) {
+                Menu {
+                    Button("从配置选节点…", systemImage: "list.bullet.rectangle", action: chooseLine)
+                    Button("添加代理入口…", systemImage: "plus") { model.edit = NodeEdit(assignTo: rule, localEntry: true) }
+                    Divider()
+                    Button { model.assign(rule, to: nil) } label: {
+                        if assigned == nil { Label("跟随系统", systemImage: "checkmark") } else { Text("跟随系统") }
                     }
+                    ForEach(model.plan.nodes) { node in
+                        let title = node.line.map { "\(node.name) · \($0.profile)" } ?? node.name
+                        Button { model.assign(rule, to: node) } label: {
+                            if node.id == rule.nodeID { Label(title, systemImage: "checkmark") } else { Text(title) }
+                        }
+                    }
+                } label: {
+                    Text(assigned?.name ?? "跟随系统").lineLimit(1).truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Divider()
-                Button("添加节点…", systemImage: "plus") { model.edit = NodeEdit(assignTo: rule.id) }
-            } label: {
-                Text(assigned?.name ?? "跟随系统").lineLimit(1).truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(width: 226)
-            .accessibilityLabel("\(rule.name) 的节点").help(assigned.map { "\($0.name) · \($0.sourceLabel)" } ?? "跟随系统")
+                .accessibilityLabel("\(rule.name) 的节点").help(assigned.map { "\($0.name) · \($0.sourceLabel)" } ?? "跟随系统")
+                if let line = assigned?.line {
+                    Text("\(line.client) · \(line.profile)").font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle).padding(.leading, 6).help(line.sourceLabel)
+                }
+            }.frame(width: 180)
+            Button("从配置选…", action: chooseLine)
+                .accessibilityLabel("为\(rule.name)从配置选择节点").help("从代理配置中为\(rule.name)选择具体节点")
             Menu { options } label: { Image(systemName: "ellipsis.circle") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 22).help("更多操作")
         }
         .padding(.vertical, compact ? 4 : 10).padding(.horizontal, 10).contentShape(Rectangle()).contextMenu { options }
     }
+
+    private func chooseLine() { model.edit = NodeEdit(assignTo: rule) }
 
     @ViewBuilder private var options: some View {
         Button("重新选择程序…") { model.chooseApplications(replacing: rule.id) }

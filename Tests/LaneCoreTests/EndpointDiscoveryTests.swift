@@ -26,7 +26,12 @@ final class EndpointDiscoveryTests: XCTestCase {
         XCTAssertEqual(live.endpoints.map(\.port), [7890, 17891])
         XCTAssertTrue(live.endpoints.allSatisfy { $0.selectable && $0.kinds == [.socks5, .http] })
         XCTAssertEqual(live.endpoints.last?.binding, "Studio")
-        XCTAssertEqual(live.lines, ["Work"])
+        XCTAssertEqual(live.lines, ["Studio", "Work"])
+        let bound = try XCTUnwrap(live.lineReferences.first)
+        let hop = try XCTUnwrap(EndpointDiscovery.resolve(bound, in: profiles).first)
+        let outbound = try XCTUnwrap(JSONSerialization.jsonObject(with: hop) as? [String: Any])
+        XCTAssertEqual(outbound["server_port"] as? Int, 9999)
+        XCTAssertEqual(groups.last?.lines, ["Studio", "Work"])
         XCTAssertFalse(groups.last?.endpoints.contains(where: \.selectable) ?? true)
     }
 

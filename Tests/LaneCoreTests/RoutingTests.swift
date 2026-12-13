@@ -33,6 +33,18 @@ final class RoutingTests: XCTestCase {
         return try Routing.configuration(plan: plan, interface: interface, snapshot: snapshot(index: 0))
     }
 
+    func testTemporaryPathsMatchTheirPhysicalAliasesOnly() throws {
+        for path in ["/tmp/Editor.app", "/private/var/folders/Tool"] {
+            let pattern = try Routing.processPattern(path: path)
+            let suffix = path.hasSuffix(".app") ? "/Contents/MacOS/Editor" : ""
+            let logical = path.replacingOccurrences(of: "/private/", with: "/") + suffix
+            for candidate in [logical, "/private" + logical] {
+                XCTAssertNotNil(candidate.range(of: pattern, options: .regularExpression))
+            }
+            XCTAssertNil(("/Backup" + logical).range(of: pattern, options: .regularExpression))
+        }
+    }
+
     func testConfigUsesOnlyAssignedProcessesAndGivesNestedExecutablePriority() throws {
         let config = try XCTUnwrap(JSONSerialization.jsonObject(with: configuration()) as? [String: Any])
         let route = try XCTUnwrap(config["route"] as? [String: Any])

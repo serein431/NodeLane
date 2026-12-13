@@ -30,7 +30,6 @@ public enum EndpointDiscovery {
         for profile in profiles + [macOS] {
             let groupID = "\(profile.client.rawValue)/\(profile.key)"
             var rows: [DiscoveredEndpoint] = []
-            var bound = Set<String>()
             for entry in profile.config.entries {
                 let isSystem = profile.client == .system
                 if isSystem && matchedListeners.contains(entry.key) { continue }
@@ -52,15 +51,16 @@ public enum EndpointDiscovery {
                     status = "监听中"
                     selectable = true
                 }
-                if selectable, let binding = entry.binding { bound.insert(binding) }
                 let label = entry.binding ?? entry.label ?? "共享入口"
                 let name = isSystem ? "系统代理 · \(entry.port)" : String("\(profile.client.rawValue) · \(label)".prefix(60))
                 rows.append(DiscoveredEndpoint(id: "\(groupID)/\(entry.key)", name: name, host: entry.host, port: entry.port,
                                                kinds: entry.kinds, binding: entry.binding, status: status, selectable: selectable))
             }
             let profileKey = profile.profileKey
+            // A listener can be rebound by its owner. Keep its underlying line independently selectable.
+            var seenLines = Set<String>()
             let lines = profile.config.lines.compactMap { name -> LineReference? in
-                guard bound.insert(name).inserted, let definition = profile.config.definitions[name]?.first else { return nil }
+                guard seenLines.insert(name).inserted, let definition = profile.config.definitions[name]?.first else { return nil }
                 let viaGroup = definition.node[definition.native ? "detour" : "dialer-proxy"]?.string ?? ""
                 let reason: String?
                 if profile.config.definitions[name]?.count != 1 { reason = "配置内名称重复" }

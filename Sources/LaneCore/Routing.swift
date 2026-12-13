@@ -46,11 +46,15 @@ public enum Routing {
             throw PlanError("请选择普通应用或可执行文件。")
         }
         // sing-box accepts Go RE2 expressions. Escape metacharacters only, including a literal backslash.
-        let literal = path.reduce(into: "") { result, character in
+        // macOS can report /tmp and /var executables with their physical /private prefix.
+        let alias = path.hasPrefix("/private/tmp/") || path.hasPrefix("/private/var/")
+        let canonical = alias ? String(path.dropFirst("/private".count)) : path
+        let prefix = canonical.hasPrefix("/tmp/") || canonical.hasPrefix("/var/") ? "^(/private)?" : "^"
+        let literal = canonical.reduce(into: "") { result, character in
             if #"\.+*?()|[]{}^$"#.contains(character) { result.append("\\") }
             result.append(character)
         }
-        return "^" + literal + (url.pathExtension.lowercased() == "app" ? "/Contents/.+$" : "$")
+        return prefix + literal + (url.pathExtension.lowercased() == "app" ? "/Contents/.+$" : "$")
     }
 
     static func validInterface(_ name: String) -> Bool {
