@@ -21,7 +21,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Test package
-        run: swift test
       - name: Build and verify app signature and archive
         run: ./scripts/build.sh
+      - name: Test package with bundled sing-box
+        env:
+          LANE_CHECK_BINARY: ${{ github.workspace }}/dist/NodeLane.app/Contents/Resources/sing-box
+        run: swift test

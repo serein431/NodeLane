@@ -109,6 +109,12 @@ NodeLane 认可并支持 [LINUX DO 社区](https://linux.do/)。
 ./scripts/build.sh
 ```
 
-构建产物为 `dist/NodeLane.app` 和对应架构的 ZIP。脚本会下载并校验固定版本的 sing-box，也可预先将官方原版压缩包放入 `.tools/`。Intel 构建需要设置 `CODE_SIGN_IDENTITY`，使应用、助手和内核使用同一开发团队签名。使用带 XCTest 的 Xcode 工具链时，可运行 `swift test`。
+构建产物为 `dist/NodeLane.app`、对应架构的 ZIP 及其 SHA-256 校验文件。脚本会下载并校验固定版本的 sing-box，也可预先将官方原版压缩包放入 `.tools/`。Intel 构建需要设置 `CODE_SIGN_IDENTITY`，使应用、助手和内核使用同一开发团队签名。
+
+安装带 XCTest 的 Xcode 工具链后，可使用刚打包的内核离线校验配置并运行全部测试。
+
+```sh
+LANE_CHECK_BINARY="$PWD/dist/NodeLane.app/Contents/Resources/sing-box" swift test
+```
 
 NodeLane 使用 SwiftUI 和 AppKit 构建界面，通过 [Yams 6.2.2](https://github.com/jpsim/Yams/tree/6.2.2) 解析 YAML，由独立运行的 [sing-box 1.14.4](https://github.com/SagerNet/sing-box/tree/v1.14.4) 负责转发。相关许可随安装包分发。[sing-box 许可声明](Resources/sing-box-LICENSE.txt) · [GPLv3 全文](Resources/GPL-3.0.txt)
