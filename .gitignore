@@ -1,0 +1,12 @@
+.build/
+.swiftpm/
+dist/
+.tools/
+.DS_Store
+.env*
+*.log
+*.app/
+*.dmg
+*.zip
+application-proxy*.json*
+plan.json
