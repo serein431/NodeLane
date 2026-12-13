@@ -8,10 +8,14 @@ let package = Package(
         .executable(name: "NodeLane", targets: ["NodeLane"]),
         .executable(name: "LaneHelper", targets: ["LaneHelper"])
     ],
+    dependencies: [
+        .package(url: "https://github.com/jpsim/Yams.git", exact: "6.2.2")
+    ],
     targets: [
         .target(name: "LaneCore"),
-        .executableTarget(name: "NodeLane", dependencies: ["LaneCore"]),
+        .target(name: "LaneDiscovery", dependencies: ["LaneCore", "Yams"]),
+        .executableTarget(name: "NodeLane", dependencies: ["LaneCore", "LaneDiscovery"]),
         .executableTarget(name: "LaneHelper", dependencies: ["LaneCore"]),
-        .testTarget(name: "LaneCoreTests", dependencies: ["LaneCore"])
+        .testTarget(name: "LaneCoreTests", dependencies: ["LaneCore", "LaneDiscovery"])
     ]
 )

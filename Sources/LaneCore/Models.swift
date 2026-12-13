@@ -24,6 +24,10 @@ public struct LaneNode: Identifiable, Codable, Equatable, Sendable {
 
     public var endpoint: String { host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)" }
 
+    public func hasSameEndpoint(as other: LaneNode) -> Bool {
+        kind == other.kind && port == other.port && host.caseInsensitiveCompare(other.host) == .orderedSame
+    }
+
     public func check() throws {
         guard (1...65535).contains(port) else { throw PlanError("端口应在 1 到 65535 之间。") }
         guard name.isValidLaneLabel else { throw PlanError("请填写 1 到 60 个字符的节点名称。") }

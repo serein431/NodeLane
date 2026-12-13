@@ -82,6 +82,14 @@ extension Dashboard {
 
     func saveNode(_ node: LaneNode, assignTo ruleID: UUID? = nil) throws {
         try commit { plan in
+            if !plan.nodes.contains(where: { $0.id == node.id }),
+               let existing = plan.nodes.first(where: { $0.hasSameEndpoint(as: node) }) {
+                guard let ruleID, let index = plan.rules.firstIndex(where: { $0.id == ruleID }) else {
+                    throw PlanError("这个入口已保存为“\(existing.name)”。")
+                }
+                plan.rules[index].nodeID = existing.id
+                return
+            }
             guard !plan.nodes.contains(where: { $0.id != node.id && $0.name.localizedCaseInsensitiveCompare(node.name) == .orderedSame }) else {
                 throw PlanError("已有同名节点，请换一个名称。")
             }

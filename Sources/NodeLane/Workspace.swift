@@ -77,7 +77,7 @@ struct Workspace: View {
         .onChange(of: model.library.selected) { _, _ in query = "" }
         .sheet(item: $model.profileEdit) { edit in ProfileEditor(model: model, edit: edit) }
         .sheet(item: $model.edit) { edit in
-            NodeEditor(edit: edit) { try model.saveNode($0, assignTo: edit.assignTo) }
+            NodeEditor(edit: edit, existing: model.plan.nodes) { try model.saveNode($0, assignTo: edit.assignTo) }
         }
         .confirmationDialog("删除节点？", isPresented: Binding(get: { removingNode != nil }, set: { if !$0 { removingNode = nil } }), presenting: removingNode) { node in
             Button("删除“\(node.name)”", role: .destructive) { model.removeNode(node.id) }
