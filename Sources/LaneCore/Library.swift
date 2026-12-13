@@ -27,6 +27,22 @@ public struct LaneLibrary: Codable, Equatable, Sendable {
     public var current: LaneProfile { profiles.first { $0.id == selected } ?? profiles[0] }
     public var plan: LanePlan { LanePlan(rules: current.rules, nodes: nodes) }
 
+    public func profilesUsing(_ nodeID: UUID) -> [LaneProfile] {
+        profiles.filter { profile in profile.rules.contains { $0.nodeID == nodeID } }
+    }
+
+    public mutating func replaceNode(_ id: UUID, with replacement: UUID) throws {
+        guard id != replacement, nodes.contains(where: { $0.id == id }), nodes.contains(where: { $0.id == replacement }) else {
+            throw PlanError("节点已变化，请重新选择替代节点。")
+        }
+        for profile in profiles.indices {
+            for index in profiles[profile].rules.indices where profiles[profile].rules[index].nodeID == id {
+                profiles[profile].rules[index].nodeID = replacement
+            }
+        }
+        nodes.removeAll { $0.id == id }
+    }
+
     public func check() throws {
         guard (1...32).contains(profiles.count), Set(profiles.map(\.id)).count == profiles.count,
               profiles.contains(where: { $0.id == selected }) else { throw PlanError("分流方案数量或标识无效。") }
@@ -67,9 +83,10 @@ public struct LaneLibrary: Codable, Equatable, Sendable {
         try plan.check()
         guard let index = profiles.firstIndex(where: { $0.id == selected }) else { throw PlanError("找不到当前方案。") }
         let removed = Set(nodes.map(\.id)).subtracting(plan.nodes.map(\.id))
-        for i in profiles.indices where i != index {
-            let used = profiles[i].rules.contains { rule in rule.nodeID.map(removed.contains) ?? false }
-            if used { throw PlanError("“\(profiles[i].name)”仍在使用这个节点，请先在该方案中更换节点。") }
+        for nodeID in removed {
+            if let profile = profilesUsing(nodeID).first(where: { $0.id != selected }) {
+                throw PlanError("“\(profile.name)”仍在使用这个节点，请先在该方案中更换节点。")
+            }
         }
         profiles[index].rules = plan.rules
         nodes = plan.nodes

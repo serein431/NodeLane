@@ -26,6 +26,7 @@ enum LaneTheme: String, CaseIterable {
 }
 
 struct PreferencesView: View {
+    @ObservedObject var support = SupportCenter.shared
     @AppStorage("accent") private var accent = LaneAccent.teal
     @AppStorage("theme") private var theme = LaneTheme.auto
     @AppStorage("compact") private var compact = false
@@ -33,6 +34,17 @@ struct PreferencesView: View {
     @AppStorage("menuProfiles") private var menuProfiles = true
 
     var body: some View {
+        TabView(selection: $support.tab) {
+            general
+                .tabItem { Label("通用", systemImage: "gearshape") }.tag(SupportCenter.Tab.general)
+            AboutView(support: support)
+                .tabItem { Label("关于", systemImage: "info.circle") }.tag(SupportCenter.Tab.about)
+        }
+        .frame(width: 450, height: 380)
+        .tint(accent.color).preferredColorScheme(theme.scheme)
+    }
+
+    private var general: some View {
         Form {
             Section("外观") {
                 Picker("主题", selection: $theme) {
@@ -59,7 +71,7 @@ struct PreferencesView: View {
                 Toggle("在菜单栏列出分流方案", isOn: $menuProfiles)
             }
             Button("恢复默认外观") { accent = .teal; theme = .auto; compact = false; paths = true; menuProfiles = true }
-        }.formStyle(.grouped).frame(width: 420, height: 360).tint(accent.color).preferredColorScheme(theme.scheme)
+        }.formStyle(.grouped)
     }
 }
 

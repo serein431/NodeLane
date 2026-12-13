@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct ConfigurationSources: View {
     @Binding var adding: Bool
     @Binding var refreshID: Int
+    @Binding var choosingFiles: Bool
     @State private var unavailable: Set<URL> = []
     @State private var issue = ""
     @State private var showingIssue = false
@@ -14,7 +15,7 @@ struct ConfigurationSources: View {
     var body: some View {
         let files = CustomSources.files
         Menu {
-            Button("添加本地配置…", systemImage: "doc.badge.plus", action: chooseFiles)
+            Button("添加本地配置…", systemImage: "doc.badge.plus") { choosingFiles = true }
             if !files.isEmpty {
                 Section("取消关联（保留原文件）") {
                     ForEach(files, id: \.self) { url in
@@ -36,6 +37,16 @@ struct ConfigurationSources: View {
             Label(adding ? "正在读取" : "配置来源", systemImage: "folder")
         }
         .fixedSize().disabled(adding).help("关联或移除本地配置文件")
+        .fileImporter(isPresented: $choosingFiles,
+                      allowedContentTypes: ["yaml", "yml", "json"].compactMap { UTType(filenameExtension: $0) },
+                      allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls): addFiles(urls)
+            case .failure(let error):
+                issue = error.localizedDescription
+                showingIssue = true
+            }
+        }
         .task(id: refreshID) {
             let unreadable = await Task.detached(priority: .utility) {
                 Set(files.filter { !FileManager.default.isReadableFile(atPath: $0.path) })
@@ -50,18 +61,12 @@ struct ConfigurationSources: View {
         }
     }
 
-    private func chooseFiles() {
-        let panel = NSOpenPanel()
-        panel.title = "添加本地配置"
-        panel.prompt = "关联"
-        panel.allowedContentTypes = ["yaml", "yml", "json"].compactMap { UTType(filenameExtension: $0) }
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = true
-        guard panel.runModal() == .OK else { return }
-        let urls = panel.urls
+    private func addFiles(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
         adding = true
         Task {
+            let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
+            defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
             do {
                 try await CustomSources.add(urls)
             } catch {

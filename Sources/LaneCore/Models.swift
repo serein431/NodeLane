@@ -143,6 +143,31 @@ public struct LanePlan: Codable, Equatable, Sendable {
 
     public var activeRules: [LaneRule] { rules.filter { $0.nodeID != nil } }
 
+    public struct RouteChange: Identifiable, Equatable, Sendable {
+        public let rule: LaneRule
+        public let previous: LaneNode?
+        public let next: LaneNode?
+        public var id: String { rule.path }
+    }
+
+    /// The running rules match paths. Names, row order and unused nodes are local edits.
+    public func routeChanges(from running: LanePlan) -> [RouteChange] {
+        let previousNodes = Dictionary(running.nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let nextNodes = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var previousRules = Dictionary(running.activeRules.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        var changes: [RouteChange] = []
+        for rule in activeRules {
+            let oldRule = previousRules.removeValue(forKey: rule.path)
+            let oldNode = oldRule?.nodeID.flatMap { previousNodes[$0] }
+            guard let id = rule.nodeID, let newNode = nextNodes[id], oldNode?.hasSameEndpoint(as: newNode) != true else { continue }
+            changes.append(RouteChange(rule: rule, previous: oldNode, next: newNode))
+        }
+        for rule in running.rules where previousRules[rule.path] != nil {
+            changes.append(RouteChange(rule: rule, previous: rule.nodeID.flatMap { previousNodes[$0] }, next: nil))
+        }
+        return changes
+    }
+
     public func check() throws {
         let ids = Set(nodes.map(\.id))
         guard nodes.count <= 128, rules.count <= 256, ids.count == nodes.count,

@@ -1,0 +1,27 @@
+name: 问题反馈
+description: 报告安装、节点发现、分流或界面异常
+body:
+  - type: markdown
+    attributes:
+      value: 请隐去个人路径、服务器地址和订阅链接。请勿上传原始配置或凭据。
+  - type: textarea
+    id: environment
+    attributes:
+      label: 运行环境
+      description: 可从 NodeLane 设置的「关于」页复制环境摘要，并补充相关客户端的名称和版本。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 请说明使用配置节点、代理入口还是手动地址，以及问题出现前的操作。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期结果和实际表现
+      description: 可附上已隐去个人信息的错误提示或截图。
+    validations:
+      required: true

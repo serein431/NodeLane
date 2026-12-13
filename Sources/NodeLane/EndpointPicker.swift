@@ -25,14 +25,17 @@ struct EndpointSelection {
 struct EndpointPicker: View {
     let existing: [LaneNode]
     let linesOnly: Bool
-    let preferred: LineReference?
+    let preferred: LaneNode?
     @Binding var selection: EndpointSelection?
     @State private var groups: [EndpointGroup] = []
     @State private var query = ""
     @State private var refreshID = 0
     @State private var scanning = true
     @State private var addingSources = false
+    @State private var choosingFiles = false
     @State private var profileID: String?
+    @State private var changedSelection = false
+    @FocusState private var searching: Bool
 
     private var searchText: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -47,7 +50,7 @@ struct EndpointPicker: View {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField(linesOnly ? "搜索节点、配置或客户端" : "搜索入口、协议或地址", text: $query)
-                        .textFieldStyle(.plain)
+                        .textFieldStyle(.plain).focused($searching)
                     if !query.isEmpty {
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.plain).foregroundStyle(.secondary).help("清除搜索")
@@ -55,7 +58,7 @@ struct EndpointPicker: View {
                 }
                 .padding(.horizontal, 8).frame(height: 27)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-                ConfigurationSources(adding: $addingSources, refreshID: $refreshID)
+                ConfigurationSources(adding: $addingSources, refreshID: $refreshID, choosingFiles: $choosingFiles)
                     .disabled(scanning)
                 Button { refreshID += 1 } label: {
                     Label("刷新", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
@@ -65,8 +68,22 @@ struct EndpointPicker: View {
                 .frame(maxWidth: .infinity).frame(height: 304)
                 .background(.background).clipShape(RoundedRectangle(cornerRadius: 7))
                 .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.quaternary) }
+            if changedSelection, selection == nil, !scanning {
+                Label("原先的选择已失效，请重新选择。", systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
-        .onChange(of: query) { validate(selection) }
+        .onKeyPress("f", phases: .down) { press in
+            guard press.modifiers == .command else { return .ignored }
+            searching = true
+            return .handled
+        }
+        .onChange(of: query) {
+            if let selection, !results.contains(where: { $0.id == selection.groupID && $0.refreshed(selection.target) != nil }) {
+                self.selection = nil
+            }
+        }
+        .onChange(of: selection != nil) { if selection != nil { changedSelection = false } }
         .task(id: refreshID) {
             let previous = selection
             selection = nil
@@ -74,26 +91,42 @@ struct EndpointPicker: View {
             let updated = await EndpointDiscovery.scan()
             guard !Task.isCancelled else { return }
             groups = updated.filter { linesOnly ? !$0.lineReferences.isEmpty : !$0.endpoints.isEmpty }
-            if !groups.contains(where: { $0.id == profileID }) {
-                profileID = groups.first { group in
-                    guard let preferred else { return false }
-                    return group.lineReferences.contains { $0.sourceID == preferred.sourceID }
-                }?.id ?? groups.first?.id
-            }
             scanning = false
             validate(previous)
         }
     }
 
     private func validate(_ previous: EndpointSelection?) {
-        guard let previous else { return }
-        guard let group = results.first(where: { $0.id == previous.groupID }),
-              let target = group.refreshed(previous.target) else {
-            selection = nil
+        let visible = results
+        if let previous {
+            guard let group = visible.first(where: { $0.id == previous.groupID }),
+                  let target = group.refreshed(previous.target) else {
+                changedSelection = true
+                return
+            }
+            profileID = group.id
+            selection = EndpointSelection(groupID: group.id, target: target)
             return
         }
-        if selection == nil {
-            selection = EndpointSelection(groupID: group.id, target: target)
+        guard refreshID == 0, let preferred else { return }
+        if linesOnly, let line = preferred.line {
+            guard let group = visible.first(where: { $0.lines.contains { $0.sourceID == line.sourceID } }) else {
+                changedSelection = searchText.isEmpty
+                return
+            }
+            profileID = group.id
+            if let target = group.refreshed(.line(line)) {
+                selection = EndpointSelection(groupID: group.id, target: target)
+            } else {
+                changedSelection = true
+            }
+        } else if !linesOnly, preferred.line == nil {
+            for group in visible {
+                if let endpoint = group.endpoints.first(where: { $0.selectable && $0.matches(preferred) }) {
+                    selection = EndpointSelection(groupID: group.id, target: .local(endpoint, preferred.kind))
+                    return
+                }
+            }
         }
     }
 
@@ -104,12 +137,20 @@ struct EndpointPicker: View {
             ContentUnavailableView {
                 Label(linesOnly ? "未发现配置节点" : "未发现代理入口", systemImage: "network.slash")
             } description: {
-                if linesOnly { Text("可在“配置来源”中添加本地 YAML 或 JSON 文件。") }
+                Text(linesOnly ? "支持本地 YAML 和 JSON 配置文件。" : "请先在代理客户端开启 HTTP 或 SOCKS5 入口。")
+            } actions: {
+                if linesOnly {
+                    Button("添加本地配置…") { choosingFiles = true }.disabled(addingSources)
+                }
             }
         } else {
             let sections = results
             if sections.isEmpty {
-                ContentUnavailableView("没有匹配的结果", systemImage: "magnifyingglass")
+                ContentUnavailableView {
+                    Label("没有匹配的结果", systemImage: "magnifyingglass")
+                } actions: {
+                    Button("清除搜索") { query = "" }
+                }
             } else if linesOnly, let current = sections.first(where: { $0.id == profileID }) ?? sections.first {
                 lineBrowser(sections, current: current)
             } else {
@@ -122,10 +163,23 @@ struct EndpointPicker: View {
 
     private func lineBrowser(_ sections: [SearchGroup], current: SearchGroup) -> some View {
         let saved = Set(existing.compactMap { $0.line?.sourceID })
+        let preferredID = preferred?.line?.sourceID
         let profile = Binding<String?>(get: { current.id }, set: { id in
             guard let id, id != current.id else { return }
             selection = nil
             profileID = id
+        })
+        let selected = Binding<String?>(get: {
+            selection?.groupID == current.id ? selection?.line?.sourceID : nil
+        }, set: { id in
+            guard let id, let line = current.lines.first(where: { $0.sourceID == id }), line.unavailableReason == nil else { return }
+            if id == selection?.line?.sourceID { return }
+            profileID = current.id
+            var target = EndpointSelection.Target.line(line)
+            if let original = preferred?.line, id == original.sourceID {
+                target = current.refreshed(.line(original)) ?? target
+            }
+            selection = EndpointSelection(groupID: current.id, target: target)
         })
         return HStack(spacing: 0) {
             List(sections, selection: profile) { section in
@@ -140,13 +194,18 @@ struct EndpointPicker: View {
             }
             .listStyle(.sidebar).frame(width: 200).accessibilityLabel("代理配置")
             Divider()
-            List(current.lines) { line in
-                LineRow(line: line, selected: selection?.line?.sourceID == line.sourceID, saved: saved.contains(line.sourceID)) {
-                    profileID = current.id
-                    selection = EndpointSelection(groupID: current.id, target: .line(line))
+            ScrollViewReader { proxy in
+                List(current.lines, selection: selected) { line in
+                    LineRow(line: line, current: line.sourceID == preferredID, saved: saved.contains(line.sourceID))
+                        .tag(line.sourceID).id(line.sourceID)
+                        .selectionDisabled(line.unavailableReason != nil)
+                }
+                .listStyle(.inset(alternatesRowBackgrounds: false)).accessibilityLabel("配置内的节点")
+                .onAppear {
+                    if let id = selected.wrappedValue ?? preferredID { proxy.scrollTo(id, anchor: .center) }
                 }
             }
-            .id(current.id).listStyle(.inset(alternatesRowBackgrounds: false)).accessibilityLabel("配置内的节点")
+            .id(current.id)
         }
     }
 
@@ -154,7 +213,7 @@ struct EndpointPicker: View {
         let current = selection?.groupID == section.id ? selection : nil
         return Section {
             ForEach(section.endpoints) { endpoint in
-                EndpointRow(endpoint: endpoint, existing: existing, selectedKind: current?.selectedKind(for: endpoint)) { kind in
+                EndpointRow(endpoint: endpoint, existing: existing, preferred: preferred, selectedKind: current?.selectedKind(for: endpoint)) { kind in
                     selection = EndpointSelection(groupID: section.id, target: .local(endpoint, kind))
                 }
             }
@@ -194,8 +253,10 @@ private struct SearchGroup: Identifiable {
     func refreshed(_ previous: EndpointSelection.Target) -> EndpointSelection.Target? {
         switch previous {
         case .line(let original):
-            guard let line = lines.first(where: { $0.id == original.id && $0.unavailableReason == nil }) else { return nil }
-            return .line(line)
+            guard let line = lines.first(where: { $0.sourceID == original.sourceID && $0.unavailableReason == nil }) else { return nil }
+            if line.via == original.via { return .line(line) }
+            guard let via = original.via, line.viaOptions.contains(via) else { return nil }
+            return .line(line.choosingVia(via))
         case .local(let original, let kind):
             guard let endpoint = endpoints.first(where: { $0.id == original.id }),
                   endpoint.selectable, endpoint.address == original.address,
@@ -207,34 +268,35 @@ private struct SearchGroup: Identifiable {
 
 private struct LineRow: View {
     let line: LineReference
-    let selected: Bool
+    let current: Bool
     let saved: Bool
-    let choose: () -> Void
 
     var body: some View {
-        Button(action: choose) {
-            HStack(spacing: 10) {
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(line.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 2)
-                if saved { Text("已添加").font(.caption).foregroundStyle(.secondary).fixedSize() }
                 if let reason = line.unavailableReason {
-                    Text(reason).font(.caption).foregroundStyle(.orange).fixedSize()
-                } else {
-                    Text(line.kind.uppercased()).font(.caption).foregroundStyle(.secondary).frame(width: 88)
+                    Label(reason, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-            }.padding(.vertical, 5).contentShape(Rectangle())
+            }
+            Spacer(minLength: 2)
+            if current || saved {
+                Text(current ? "当前分配" : "已添加").font(.caption).foregroundStyle(.secondary).fixedSize()
+            }
+            Text(line.kind.uppercased()).font(.caption).foregroundStyle(.secondary)
+                .lineLimit(1).frame(width: 84, alignment: .trailing)
         }
-        .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-        .disabled(line.unavailableReason != nil)
-        .help(line.unavailableReason ?? "\(line.name) · \(line.sourceLabel)")
+        .padding(.vertical, 6).contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .help([line.name, line.sourceLabel, line.unavailableReason].compactMap { $0 }.joined(separator: " · "))
     }
 }
 
 private struct EndpointRow: View {
     let endpoint: DiscoveredEndpoint
     let existing: [LaneNode]
+    let preferred: LaneNode?
     let selectedKind: ProxyKind?
     let choose: (ProxyKind) -> Void
 
@@ -243,7 +305,8 @@ private struct EndpointRow: View {
     }
 
     var body: some View {
-        let kind = selectedKind ?? endpoint.kinds.first
+        let current = preferred.flatMap { endpoint.matches($0) ? $0.kind : nil }
+        let kind = selectedKind ?? current ?? endpoint.kinds.first
         let selected = selectedKind != nil
         HStack(spacing: 10) {
             Button {
@@ -265,7 +328,9 @@ private struct EndpointRow: View {
                         }.font(.caption)
                     }.lineLimit(1)
                     Spacer(minLength: 2)
-                    if let kind, saved(kind) {
+                    if let current, current == kind {
+                        Text("当前分配").font(.caption).foregroundStyle(.secondary).fixedSize()
+                    } else if let kind, saved(kind) {
                         Text("已添加").font(.caption).foregroundStyle(.secondary).fixedSize()
                     } else if let other = endpoint.kinds.first(where: saved) {
                         Text("\(other.title) 已添加").font(.caption).foregroundStyle(.secondary).fixedSize()

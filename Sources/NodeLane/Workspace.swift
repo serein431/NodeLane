@@ -21,6 +21,20 @@ struct Workspace: View {
     @State private var query = ""
     @State private var dragging = false
     @State private var removingNode: LaneNode?
+    @State private var showingChanges = false
+    @State private var errorsOnly = false
+    @State private var confirmingClear = false
+    @FocusState private var searching: Bool
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("accent") private var accent = LaneAccent.teal
+
+    private var searchPrompt: String {
+        switch model.page {
+        case .apps: return "搜索应用或节点"
+        case .nodes: return "搜索节点或配置"
+        case .events: return "搜索连接记录"
+        }
+    }
 
     var body: some View {
         NavigationSplitView {
@@ -50,16 +64,18 @@ struct Workspace: View {
             .navigationTitle(model.page.rawValue)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
+                    HStack(spacing: 5) {
+                        Button { searching = true } label: { Image(systemName: "magnifyingglass") }
+                            .buttonStyle(.plain).foregroundStyle(.secondary).keyboardShortcut("f").help("搜索")
+                        TextField(searchPrompt, text: $query)
+                            .textFieldStyle(.plain).frame(width: 124).focused($searching)
+                            .onExitCommand { query = ""; searching = false }
+                        if !query.isEmpty {
+                            Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                                .buttonStyle(.plain).foregroundStyle(.secondary).help("清除搜索")
+                        }
+                    }.padding(.horizontal, 6)
                     if model.page != .events {
-                        HStack(spacing: 5) {
-                            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                            TextField(model.page == .apps ? "搜索应用" : "搜索节点", text: $query)
-                                .textFieldStyle(.plain).frame(width: 116)
-                            if !query.isEmpty {
-                                Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                                    .buttonStyle(.plain).foregroundStyle(.secondary).help("清除搜索")
-                            }
-                        }.padding(.horizontal, 6)
                         Button {
                             query = ""
                             if model.page == .apps { model.addApps() } else { model.addNode() }
@@ -67,25 +83,25 @@ struct Workspace: View {
                             Label(model.page == .apps ? "添加应用" : "添加节点", systemImage: "plus")
                         }.help(model.page == .apps ? "添加应用" : "添加节点").disabled(model.locked)
                     } else {
-                        Button { model.clearEvents() } label: { Label("清空记录", systemImage: "trash") }
-                            .disabled(model.events.isEmpty).help("清空记录")
+                        Toggle(isOn: $errorsOnly) { Label("仅看异常", systemImage: errorsOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") }
+                            .toggleStyle(.button).help(errorsOnly ? "显示全部记录" : "仅看异常")
+                        Button { confirmingClear = true } label: { Label("清空记录", systemImage: "trash") }
+                            .disabled(model.events.isEmpty).help("清空全部记录")
+                            .confirmationDialog("清空全部连接记录？", isPresented: $confirmingClear) {
+                                Button("清空全部记录", role: .destructive) { model.clearEvents(); query = ""; errorsOnly = false }
+                            } message: { Text("共 \(model.events.count) 条，包含被筛选隐藏的记录。") }
                     }
                 }
             }
         }
         .onChange(of: model.page) { _, _ in query = "" }
         .onChange(of: model.library.selected) { _, _ in query = "" }
+        .onChange(of: scenePhase) { _, next in if next == .active && model.needsAttention { model.refreshStatus() } }
         .sheet(item: $model.profileEdit) { edit in ProfileEditor(model: model, edit: edit) }
         .sheet(item: $model.edit) { edit in
             NodeEditor(edit: edit, existing: model.plan.nodes) { try model.saveNode($0, assignTo: edit.assignTo?.id) }
         }
-        .confirmationDialog("删除节点？", isPresented: Binding(get: { removingNode != nil }, set: { if !$0 { removingNode = nil } }), presenting: removingNode) { node in
-            Button("删除“\(node.name)”", role: .destructive) { model.removeNode(node.id) }
-            Button("取消", role: .cancel) {}
-        } message: { node in
-            let count = model.plan.rules.filter { $0.nodeID == node.id }.count
-            Text(count == 0 ? "这个节点未分配给应用。" : "使用此节点的 \(count) 个应用将恢复跟随系统。")
-        }
+        .sheet(item: $removingNode) { node in NodeRemoval(model: model, node: node) }
     }
 
     @ViewBuilder private var notices: some View {
@@ -95,28 +111,34 @@ struct Workspace: View {
             }
         } else if let notice = model.notice {
             Notice(text: notice, symbol: "exclamationmark.circle", color: .orange) {
-                if model.needsApproval {
-                    Button("系统设置") { model.openApproval() }
+                if model.needsAttention && !model.needsApproval && model.page != .events {
+                    Button("查看记录") { model.page = .events }
                 }
                 Button { model.notice = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain).help("关闭提示")
             }
         }
-        if model.hasChanges {
-            Notice(text: "配置已保存，当前连接仍使用上次的设置。", symbol: "arrow.triangle.2.circlepath", color: .lane) {
-                Button("应用更改") { model.apply() }.disabled(model.busy).buttonStyle(.borderedProminent)
+        let changes = model.pendingChanges
+        if !changes.isEmpty {
+            let text = model.plan.activeRules.isEmpty ? "当前方案没有指定节点，应用后将停止分流。" : "\(changes.count) 个应用的线路待更新。当前连接仍使用原设置。"
+            Notice(text: text, symbol: "arrow.triangle.2.circlepath", color: accent.color) {
+                Button("查看变更") { showingChanges = true }
+                    .popover(isPresented: $showingChanges) { RouteChangeList(changes: changes) }
+                Button(model.applyTitle) { model.apply() }.disabled(model.locked).buttonStyle(.borderedProminent)
             }
         }
     }
 
     private func includes(_ value: String) -> Bool {
-        query.isEmpty || value.localizedCaseInsensitiveContains(query)
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty || value.localizedStandardContains(text)
     }
 
     private var apps: some View {
-        let rules = model.plan.rules.filter { includes($0.name) || includes($0.path) }
+        let matchingNodes = Set(model.plan.nodes.filter { includes($0.name) || includes($0.sourceLabel) }.map(\.id))
+        let rules = model.plan.rules.filter { includes($0.name) || includes($0.path) || $0.nodeID.map(matchingNodes.contains) == true }
         return Group {
             if rules.isEmpty {
-                empty(symbol: "square.stack.3d.up", title: "添加要分流的应用", action: "添加应用", onClick: model.addApps)
+                empty(symbol: "square.and.arrow.down", title: "拖入应用或可执行文件", action: "添加应用…", onClick: model.addApps)
             } else {
                 List {
                     ruleSection("指定节点", rules.filter { $0.nodeID != nil })
@@ -125,7 +147,7 @@ struct Workspace: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay { if dragging { RoundedRectangle(cornerRadius: 8).stroke(Color.lane, lineWidth: 2).padding(8).allowsHitTesting(false) } }
+        .overlay { if dragging { RoundedRectangle(cornerRadius: 8).stroke(accent.color, style: StrokeStyle(lineWidth: 2, dash: [7, 5])).padding(8).allowsHitTesting(false) } }
         .dropDestination(for: URL.self) { urls, _ in
             guard !model.locked, !urls.isEmpty else { return false }
             query = ""
@@ -162,13 +184,21 @@ struct Workspace: View {
     }
 
     @ViewBuilder private var events: some View {
+        let visible = model.events.filter { (!errorsOnly || $0.failed) && includes($0.message) }
         if model.events.isEmpty {
             ContentUnavailableView("暂无连接记录", systemImage: "waveform.path.ecg")
+        } else if visible.isEmpty {
+            ContentUnavailableView {
+                Label(errorsOnly && query.isEmpty ? "暂无异常记录" : "没有匹配的记录", systemImage: "line.3.horizontal.decrease.circle")
+            } actions: {
+                Button("显示全部记录") { query = ""; errorsOnly = false }
+            }
         } else {
-            List(model.events) { event in
+            List(visible) { event in
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Image(systemName: event.failed ? "exclamationmark.triangle" : "circle.fill")
-                        .font(.system(size: event.failed ? 12 : 7)).foregroundStyle(event.failed ? Color.orange : Color.lane).frame(width: 16)
+                        .font(.system(size: event.failed ? 12 : 7)).foregroundStyle(event.failed ? Color.orange : accent.color).frame(width: 16)
+                        .accessibilityLabel(event.failed ? "异常" : "状态")
                     Text(event.message).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Text(event.date.formatted(.dateTime.month().day().hour().minute().second()))
@@ -180,7 +210,9 @@ struct Workspace: View {
 
     @ViewBuilder private func empty(symbol: String, title: String, action: String, onClick: @escaping () -> Void) -> some View {
         if !query.isEmpty {
-            ContentUnavailableView.search(text: query)
+            ContentUnavailableView {
+                Label("没有匹配的结果", systemImage: "magnifyingglass")
+            } actions: { Button("清除搜索") { query = "" } }
         } else {
             ContentUnavailableView {
                 Label(title, systemImage: symbol)
@@ -226,17 +258,20 @@ private struct ConnectionPanel: View {
             Divider().padding(.bottom, 4)
             HStack(spacing: 7) {
                 if model.busy { ProgressView().controlSize(.small) }
+                else if model.needsAttention { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
                 else { Circle().fill(model.connected ? accent.color : Color.secondary.opacity(0.55)).frame(width: 8, height: 8) }
                 Text(model.statusTitle).font(.headline).lineLimit(1)
                 Spacer()
-                SettingsLink { Image(systemName: "gearshape") }.buttonStyle(.plain).foregroundStyle(.secondary).help("外观和菜单栏设置")
+                SettingsLink { Image(systemName: "gearshape") }.buttonStyle(.plain).foregroundStyle(.secondary).help("设置")
             }
             Text(model.statusDetail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            Button { model.toggle() } label: {
-                Label(model.connected ? "停止分流" : "开启分流", systemImage: "power")
+            Button {
+                if model.needsApproval { model.openApproval() } else { model.toggle() }
+            } label: {
+                Label(model.needsApproval ? "打开系统设置" : model.connected ? "停止分流" : "开启分流", systemImage: model.needsApproval ? "gearshape" : "power")
                     .fontWeight(.medium).frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent).controlSize(.large).disabled(!model.canToggle)
+            .buttonStyle(.borderedProminent).controlSize(.large).disabled(model.needsApproval ? model.busy : !model.canToggle)
             .tint(model.connected ? .secondary : accent.color)
         }
     }

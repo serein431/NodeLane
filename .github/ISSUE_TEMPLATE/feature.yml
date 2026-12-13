@@ -1,0 +1,15 @@
+name: 功能建议
+description: 提议新的工作流程或客户端兼容性改进
+body:
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 你希望完成什么操作？
+      description: 请描述当前的使用场景、遇到的限制和理想的操作方式。
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: 相关客户端和版本
+      description: 涉及配置兼容性时请填写。请勿粘贴订阅地址或凭据。

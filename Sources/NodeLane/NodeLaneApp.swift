@@ -19,6 +19,7 @@ struct NodeLaneApp: App {
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified)
         .commands {
+            SupportCommands()
             CommandGroup(replacing: .newItem) {
                 Button("添加应用…") { dashboard.addApps() }
                     .keyboardShortcut("n").disabled(dashboard.locked)
@@ -27,7 +28,7 @@ struct NodeLaneApp: App {
             }
         }
         Settings { PreferencesView() }
-        MenuBarExtra("NodeLane", systemImage: dashboard.connected ? "arrow.triangle.branch" : "power.circle") {
+        MenuBarExtra("NodeLane", systemImage: dashboard.needsAttention ? "exclamationmark.triangle" : dashboard.connected ? "arrow.triangle.branch" : "power.circle") {
             QuickMenu(model: dashboard)
         }
     }
@@ -55,15 +56,21 @@ struct QuickMenu: View {
 
     var body: some View {
         Text("NodeLane · \(model.statusTitle)")
-        Button(model.connected ? "停止分流" : "开启分流") { model.toggle() }.disabled(!model.canToggle)
-        if model.hasChanges { Button("应用更改") { model.apply() }.disabled(model.busy) }
+        if model.needsApproval {
+            Button("打开系统设置…") { model.openApproval() }
+        } else {
+            Button(model.connected ? "停止分流" : "开启分流") { model.toggle() }.disabled(!model.canToggle)
+        }
+        if model.hasChanges && !model.plan.activeRules.isEmpty {
+            Button("应用更改") { model.apply() }.disabled(model.locked)
+        }
         if menuProfiles && model.library.profiles.count > 1 {
             Divider()
             ForEach(model.library.profiles) { profile in
                 Button { model.selectProfile(profile.id) } label: {
                     if profile.id == model.library.selected { Label(profile.name, systemImage: "checkmark") }
                     else { Text(profile.name) }
-                }.disabled(model.locked)
+                }.disabled(model.locked || model.edit != nil || model.profileEdit != nil)
             }
         }
         Divider()
@@ -71,6 +78,7 @@ struct QuickMenu: View {
             openWindow(id: "dashboard")
             NSApp.activate(ignoringOtherApps: true)
         }
+        SettingsLink { Text("设置…") }
         Button("退出 NodeLane") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 }

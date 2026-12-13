@@ -74,6 +74,7 @@ extension Dashboard {
     }
 
     func assign(_ rule: LaneRule, to node: LaneNode?) {
+        guard rule.nodeID != node?.id else { return }
         update { plan in
             guard let index = plan.rules.firstIndex(where: { $0.id == rule.id }) else { return }
             plan.rules[index].nodeID = node?.id
@@ -107,8 +108,8 @@ extension Dashboard {
         }
     }
 
-    func removeNode(_ id: UUID) {
-        update { plan in
+    func removeNode(_ id: UUID) throws {
+        try commit { plan in
             plan.nodes.removeAll { $0.id == id }
             for index in plan.rules.indices where plan.rules[index].nodeID == id { plan.rules[index].nodeID = nil }
         }

@@ -8,6 +8,7 @@
   <a href="https://github.com/serein431/NodeLane/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/serein431/NodeLane?label=release&amp;color=c6603b"></a>
   <img alt="macOS 14 或更高版本" src="https://img.shields.io/badge/macOS-14%2B-393837?logo=apple&amp;logoColor=white">
   <img alt="Apple Silicon" src="https://img.shields.io/badge/Apple%20Silicon-arm64-326967">
+  <a href="https://linux.do/"><img alt="LINUX DO 社区" src="https://img.shields.io/badge/LINUX%20DO-Community-202020?labelColor=F5C94C&amp;color=393837"></a>
 </p>
 
 <p align="center">
@@ -15,7 +16,8 @@
   <a href="#快速开始">快速开始</a> ·
   <a href="#兼容性">兼容性</a> ·
   <a href="https://github.com/serein431/NodeLane/releases">更新记录</a> ·
-  <a href="https://github.com/serein431/NodeLane/issues">反馈问题</a>
+  <a href="https://github.com/serein431/NodeLane/issues/new/choose">反馈问题</a> ·
+  <a href="https://linux.do/">LINUX DO 社区</a>
 </p>
 
 让编辑器使用「开发环境」里的东京节点，给 Notion 选「工作空间」里的新加坡节点，Safari 继续跟随系统。NodeLane 可以同时使用多份配置里的节点，**无需为每个节点单独开端口**。
@@ -26,7 +28,7 @@
 
 1. **安装。** 下载并解压 `NodeLane-arm64.zip`，把 `NodeLane.app` 拖到「应用程序」。升级时先退出旧版。当前安装包适用于搭载 Apple 芯片、运行 macOS 14 或更高版本的 Mac，采用本地签名，尚未经过 Apple 公证。
 2. **添加应用。** 把应用拖进「应用分流」，或点右上角的 `+` 选择应用或命令行可执行文件。
-3. **指定节点。** 点应用右侧的「从配置选…」，在左栏选配置，右栏选节点，点「分配节点」。也可以在顶部搜索节点名、配置名或客户端。
+3. **指定节点。** 点应用右侧的「选择节点…」或当前节点名，在左栏选配置，右栏选节点，点「分配节点」。点右侧箭头可以切换已保存的节点或恢复跟随系统。
 4. **开启分流。** 先停用其他接管默认路由的 TUN 或 VPN，再点「开启分流」。首次使用时按 macOS 提示允许后台助手运行。运行中修改规则或切换方案后，点「应用更改」使新规则生效。
 
 下图把 Visual Studio Code 分配给「开发环境」里的「新加坡 01」。即使其他配置也有同名节点，NodeLane 仍按选定的配置读取。两张界面图均使用示例数据。
@@ -42,7 +44,9 @@
 | 已知代理地址 | **手动填写** | 填入 `主机:端口` 或免认证的 HTTP、SOCKS5 地址。混合端口可选择协议。 |
 | 取消单个应用的分配 | **跟随系统** | 从该应用的节点菜单中移除指定节点。 |
 
-同一节点可以分给多个应用。给其中一个应用换线路时，在该应用右侧重新选择即可。「代理节点」中的编辑操作会更新所有引用它的应用。
+同一节点可以分给多个应用。给其中一个应用换线路时，在该应用右侧重新选择即可。「代理节点」中的编辑操作会更新所有引用它的应用。移除共享节点时，先查看各方案里的应用清单，再选择替代节点，所有引用会一起更新。
+
+运行中，点「查看变更」可对照每个应用的当前线路和待应用线路。重命名、调整未使用的节点或添加跟随系统的应用时，当前连接会继续运行。应用更改会重新建立分流连接，取消最后一条分配后，按钮会变成「停止分流」。
 
 ## 兼容性
 
@@ -65,6 +69,19 @@
 ## 常见问题
 
 <details>
+<summary><strong>如何更新和校验安装包？</strong></summary>
+
+在应用菜单选择「检查更新…」，或从「设置 → 关于」打开发布页。手动检查时，NodeLane 向 GitHub 请求正式版信息。下载同一版本的 ZIP 和 `.sha256` 文件，在下载目录执行以下命令。
+
+```sh
+shasum -a 256 -c NodeLane-arm64.zip.sha256
+```
+
+看到 `NodeLane-arm64.zip: OK` 后退出旧版，再将解压出的应用拖到「应用程序」进行替换。方案存放在应用包外。
+
+</details>
+
+<details>
 <summary><strong>为什么找不到配置或节点？</strong></summary>
 
 在「配置节点」中点刷新。若来源在自定义目录，从「配置来源」添加本地文件。配置被删除、线路更名或出现同名冲突时，请重新选择节点。灰色条目会显示具体原因。
@@ -77,6 +94,12 @@
 「代理节点」中的线路检查会验证配置能否由内核加载，端口检查会尝试建立 TCP 连接。切换网络或从休眠中恢复后，后台助手会检查接口和路由，遇到持续异常时会有限次重连。DNS 地址顺序改变、重复或短暂消失时会保留现有连接。可在「连接记录」查看恢复进度和路由冲突。
 
 </details>
+
+## 反馈与社区
+
+遇到问题时，可在「连接记录」按关键词查找或筛选异常。在「设置 → 关于」复制版本、系统和架构摘要，附上复现步骤，提交到 [GitHub Issues](https://github.com/serein431/NodeLane/issues/new/choose)。请先隐去截图和日志中的地址、订阅链接及个人路径。
+
+NodeLane 认可并支持 [LINUX DO 社区](https://linux.do/)。
 
 ## 从源码构建
 

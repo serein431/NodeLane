@@ -43,4 +43,10 @@ codesign --verify --deep --strict "$app"
 if [[ -e dist/NodeLane.app ]]; then mv dist/NodeLane.app "$stage/previous.app"; fi
 mv "$app" dist/NodeLane.app
 ditto -c -k --norsrc --noextattr --keepParent dist/NodeLane.app "$stage/NodeLane.zip"
-mv "$stage/NodeLane.zip" "dist/NodeLane-$(uname -m).zip"
+package="NodeLane-$(uname -m).zip"
+mv "$stage/NodeLane.zip" "dist/$package"
+(
+  cd dist
+  shasum -a 256 "$package" > "$package.sha256"
+  shasum -a 256 -c "$package.sha256"
+)

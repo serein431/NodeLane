@@ -18,7 +18,6 @@ struct NodeEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var source: Source
     @State private var selection: EndpointSelection?
-    @State private var viaChoice: (lineID: LineReference.ID, value: String)?
     @State private var name: String
     @State private var suggestedName = ""
     @State private var address: String
@@ -40,6 +39,10 @@ struct NodeEditor: View {
         _kind = State(initialValue: mode == .manual ? original?.kind ?? .socks5 : .socks5)
     }
 
+    private var assigned: LaneNode? {
+        edit.original ?? existing.first { $0.id == edit.assignTo?.nodeID }
+    }
+
     private var line: LineReference? {
         switch source {
         case .current: return edit.original?.line
@@ -48,14 +51,12 @@ struct NodeEditor: View {
         }
     }
 
-    // Keep the discovery row's ID stable while the chosen route changes.
     private var chosenLine: LineReference? {
         guard source == .lines, let reference = line else { return line }
         guard reference.unavailableReason == nil else { return nil }
         guard !reference.viaOptions.isEmpty else { return reference }
-        let via = viaChoice?.lineID == reference.id ? viaChoice?.value : reference.via
-        guard let via, reference.viaOptions.contains(via) else { return nil }
-        return reference.choosingVia(via)
+        guard let via = reference.via, reference.viaOptions.contains(via) else { return nil }
+        return reference
     }
 
     private var savedNode: LaneNode? {
@@ -74,7 +75,7 @@ struct NodeEditor: View {
 
     private var canSave: Bool {
         if line != nil && chosenLine == nil { return false }
-        if savedNode != nil { return edit.assignTo != nil }
+        if let savedNode { return edit.assignTo != nil && savedNode.id != edit.assignTo?.nodeID }
         switch source {
         case .current: return line != nil
         case .lines: return chosenLine != nil
@@ -92,8 +93,14 @@ struct NodeEditor: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 if let rule = edit.assignTo {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: rule.path)).resizable().frame(width: 30, height: 30)
-                    Text("为 \(rule.name) 选择节点").font(.title2.bold()).lineLimit(1).truncationMode(.middle).help(rule.name)
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: rule.path)).resizable().frame(width: 36, height: 36)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(rule.name).font(.title2.bold()).help(rule.path)
+                        let current = assigned.map { node in
+                            node.line.map { "\($0.profile) · \(node.name)" } ?? node.name
+                        } ?? "跟随系统"
+                        Text("当前分配 · \(current)").font(.caption).foregroundStyle(.secondary).help(current)
+                    }.lineLimit(1).truncationMode(.middle)
                 } else {
                     Text(edit.original == nil ? "添加节点" : "编辑节点").font(.title2.bold())
                 }
@@ -114,8 +121,7 @@ struct NodeEditor: View {
                     }
                 }
             case .lines, .ports:
-                EndpointPicker(existing: existing, linesOnly: source == .lines,
-                               preferred: edit.original?.line ?? existing.first(where: { $0.id == edit.assignTo?.nodeID })?.line,
+                EndpointPicker(existing: existing, linesOnly: source == .lines, preferred: assigned,
                                selection: Binding(get: { selection }, set: select))
                     .id(source)
             case .manual:
@@ -141,8 +147,9 @@ struct NodeEditor: View {
             }
             HStack {
                 if source == .lines, let line {
-                    Text("\(line.profile) · \(line.name)").font(.callout).foregroundStyle(.secondary)
-                        .lineLimit(1).truncationMode(.middle).help(line.name)
+                    Label("\(line.profile) · \(line.name)", systemImage: "arrow.turn.down.right")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle).help("\(line.name) · \(line.sourceLabel)")
                 }
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -153,7 +160,6 @@ struct NodeEditor: View {
         .padding(22).frame(width: 700)
         .onChange(of: source) {
             selection = nil
-            viaChoice = nil
             if name == suggestedName || edit.assignTo != nil { name = edit.original?.name ?? "" }
             suggestedName = ""
             error = nil
@@ -165,8 +171,8 @@ struct NodeEditor: View {
             Label(reason, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
         } else if source == .lines, !reference.viaOptions.isEmpty {
             let choice = Binding<String?>(get: { chosenLine?.via }, set: { value in
-                guard let value, reference.viaOptions.contains(value) else { return }
-                viaChoice = (reference.id, value)
+                guard let value, let groupID = selection?.groupID, reference.viaOptions.contains(value) else { return }
+                selection = EndpointSelection(groupID: groupID, target: .line(reference.choosingVia(value)))
                 error = nil
             })
             Picker("前置线路", selection: choice) {
@@ -193,7 +199,6 @@ struct NodeEditor: View {
             suggestedName = ""
             return
         }
-        if value.line?.id != viaChoice?.lineID { viaChoice = nil }
         let title: String
         let detail: String
         switch value.target {

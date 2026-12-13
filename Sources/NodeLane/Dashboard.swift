@@ -61,7 +61,13 @@ final class Dashboard: ObservableObject {
     var needsShutdown: Bool { busy || connected || (unreachable && applied != nil) }
     var needsApproval: Bool { status.phase == .requiresApproval }
     var locked: Bool { busy || loadError != nil || quitting }
-    var hasChanges: Bool { connected && applied?.plan != plan && applied != nil }
+    var pendingChanges: [LanePlan.RouteChange] {
+        guard connected, let applied else { return [] }
+        return plan.routeChanges(from: applied.plan)
+    }
+    var hasChanges: Bool { !pendingChanges.isEmpty }
+    var applyTitle: String { plan.activeRules.isEmpty ? "停止分流" : "应用更改" }
+    var needsAttention: Bool { unreachable || needsApproval || status.phase == .failed || status.phase == .recovering }
     var canToggle: Bool { !busy && !quitting && (connected || (!locked && !plan.activeRules.isEmpty)) }
     var statusTitle: String {
         if busy { return "正在更新连接" }
@@ -80,11 +86,16 @@ final class Dashboard: ObservableObject {
     var statusDetail: String {
         let current = connected ? (applied?.plan ?? plan) : plan
         let routes = current.activeRules
-        if routes.isEmpty { return current.nodes.isEmpty ? "请先添加节点" : "请为应用选择节点" }
+        if current.rules.isEmpty { return "请先添加应用" }
+        if routes.isEmpty { return "请为应用选择节点" }
         return "\(routes.count) 个应用 · \(Set(routes.compactMap(\.nodeID)).count) 个节点"
     }
 
     func openApproval() { SMAppService.openSystemSettingsLoginItems() }
+    func refreshStatus() {
+        guard !busy, !quitting else { return }
+        Task { await refresh() }
+    }
     func addApps() { page = .apps; chooseApplications() }
     func addNode() { page = .nodes; edit = NodeEdit() }
     func clearEvents() { events = []; UserDefaults.standard.removeObject(forKey: historyKey) }
@@ -97,8 +108,8 @@ final class Dashboard: ObservableObject {
 
     private func accept(_ next: ServiceStatus) {
         let regained = unreachable
-        unreachable = false
         guard status != next || regained else { return }
+        unreachable = false
         if regained && notice == serviceNotice { notice = nil }
         serviceNotice = nil
         let previous = status
@@ -108,7 +119,8 @@ final class Dashboard: ObservableObject {
             let detail = next.message ?? statusTitle
             if events.first?.message != detail { record(detail, failed: next.phase == .failed) }
             if next.phase == .failed || next.phase == .requiresApproval { notice = detail }
-            if previous.phase == .requiresApproval && next.phase != .requiresApproval && notice == previous.message { notice = nil }
+            if (previous.phase == .requiresApproval || previous.phase == .failed), previous.phase != next.phase,
+               notice == previous.message { notice = nil }
         }
     }
 
