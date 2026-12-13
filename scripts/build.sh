@@ -20,7 +20,8 @@ if [[ ! -f "$archive" ]]; then
   mv "$stage/core.tar.gz" "$archive"
 fi
 echo "$digest  $archive" | shasum -a 256 -c -
-swift build -c release
+swift build -c release -Xswiftc -gnone -Xswiftc -file-prefix-map -Xswiftc "$PWD=/NodeLane" \
+  -Xcc -g0 -Xcc "-ffile-prefix-map=$PWD=/NodeLane"
 bin=$(swift build -c release --show-bin-path)
 app="$stage/NodeLane.app"
 contents="$app/Contents"
@@ -30,6 +31,7 @@ install -m 644 Resources/NodeLane.icns Resources/GPL-3.0.txt Resources/sing-box-
 install -m 644 .build/checkouts/Yams/LICENSE "$contents/Resources/Yams-LICENSE.txt"
 install -m 644 Resources/com.serein431.nodelane.helper.plist "$contents/Library/LaunchDaemons/"
 install -m 755 "$bin/NodeLane" "$bin/LaneHelper" "$contents/MacOS/"
+strip -S "$contents/MacOS/NodeLane" "$contents/MacOS/LaneHelper"
 tar -xOf "$archive" "$base/sing-box" > "$contents/Resources/sing-box"
 chmod 755 "$contents/Resources/sing-box"
 plutil -lint "$contents/Info.plist" "$contents/Library/LaunchDaemons/com.serein431.nodelane.helper.plist"
@@ -40,5 +42,5 @@ codesign --force --sign "$identity" "$app"
 codesign --verify --deep --strict "$app"
 if [[ -e dist/NodeLane.app ]]; then mv dist/NodeLane.app "$stage/previous.app"; fi
 mv "$app" dist/NodeLane.app
-ditto -c -k --keepParent dist/NodeLane.app "$stage/NodeLane.zip"
+ditto -c -k --norsrc --noextattr --keepParent dist/NodeLane.app "$stage/NodeLane.zip"
 mv "$stage/NodeLane.zip" "dist/NodeLane-$(uname -m).zip"
